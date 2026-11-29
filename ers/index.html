@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261125a" />
-  <link rel="stylesheet" href="shell.css?v=20261125c" />
+  <link rel="stylesheet" href="shell.css?v=20261129a" />
 </head>
 <body>
 
@@ -66,7 +66,12 @@
       <button type="button" class="sidebar-toggle" id="btnSidebarOpen" aria-label="Abrir menú" aria-expanded="false" aria-controls="sidebar">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
-      <p class="topbar__kicker">Operación</p>
+      <div class="topbar__bar">
+        <p class="topbar__kicker">Operación</p>
+        <button class="icon-btn chat-launch" id="btnChatOpen" type="button" title="Copiloto" aria-label="Abrir copiloto" aria-expanded="false" aria-controls="chatDrawer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14v9H8l-3 2.5z"/></svg>
+        </button>
+      </div>
 
       <div class="topbar__stats" id="topStats">
         <button class="stat" id="statBilling" type="button">
@@ -83,9 +88,6 @@
           <span class="stat__label">Alertas SEO</span>
           <strong class="stat__value" id="statAlertsValue">—</strong>
           <em class="stat__meta" id="statAlertsMeta">Sin revisar</em>
-        </button>
-        <button class="icon-btn chat-launch" id="btnChatOpen" type="button" title="Copiloto" aria-label="Abrir copiloto" aria-expanded="false" aria-controls="chatDrawer">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14v9H8l-3 2.5z"/></svg>
         </button>
       </div>
     </header>
