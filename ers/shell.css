@@ -1072,6 +1072,230 @@ a.module-nav__btn {
   overflow-x: hidden;
 }
 
+/* ---------- Fuentes, informes y plan compacto ---------- */
+.canvas .report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.canvas #btnStudioReport,
+.canvas #btnClientReport,
+.canvas #btnReportPdf {
+  min-height: 38px;
+  padding-inline: 16px;
+  font-weight: 600;
+}
+
+.canvas #btnReportPdf {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary-hover);
+}
+
+.source-bar {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+
+.source-bar__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.source-bar__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.source-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #E2E8E0;
+  background: #FFFFFF;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.source-chip svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.source-chip__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.source-chip__state {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.source-chip.is-on {
+  border-color: #B7E4C7;
+  background: #F3FBF6;
+  color: #15803D;
+}
+
+.source-chip.is-off {
+  background: #F4F6F5;
+  color: #6B7280;
+}
+
+.canvas .site-chip {
+  min-width: min(100%, 200px);
+  max-width: 100%;
+  align-items: flex-start;
+  overflow: visible;
+}
+
+.canvas .site-chip small {
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.canvas .seo-board__card {
+  overflow: visible;
+  min-width: 0;
+}
+
+.canvas .seo-board__card span,
+.canvas .seo-board__card strong,
+.canvas .seo-board__card em {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.canvas .seo-evidence__tabs {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.canvas .seo-evidence__tab {
+  white-space: nowrap;
+}
+
+.canvas .radiografia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0;
+  padding: 10px 14px;
+}
+
+.canvas .radiografia__body,
+.canvas #radiografiaEmpty {
+  flex: 1 0 100%;
+}
+
+.canvas #cursorAuditChanges > .kw-action {
+  display: block;
+  margin: 0 0 8px;
+  padding: 0;
+  background: #FFFFFF;
+  border: 1px solid #E2E8E0;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.canvas .kw-action__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px;
+}
+
+.canvas .kw-action__line strong {
+  flex: 1 1 160px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas .kw-action__file {
+  flex: none;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas .kw-action__tools {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.canvas .kw-action__more {
+  border-top: 1px solid #E2E8E0;
+}
+
+.canvas .kw-action__more summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 8px 14px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #E2E8E0;
+  background: #FFFFFF;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.canvas .kw-action__more summary::-webkit-details-marker {
+  display: none;
+}
+
+.canvas .kw-action__more-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 14px 12px;
+  min-width: 0;
+}
+
+#btnAuditVerify {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
 @media (min-width: 1100px) {
   .canvas .panel--split:not(.is-expanded) {
     grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr);

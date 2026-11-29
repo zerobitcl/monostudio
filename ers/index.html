@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261125a" />
-  <link rel="stylesheet" href="shell.css?v=20261129a" />
+  <link rel="stylesheet" href="shell.css?v=20261129b" />
 </head>
 <body>
 
@@ -175,8 +175,11 @@
       <div class="panel-head">
         <h2>SEO</h2>
         <span class="panel-head__count" id="seoRange">Últimos 28 días</span>
-        <button class="btn btn--ghost" id="btnStudioReport" type="button" hidden>Informe ERs</button>
-        <button class="btn btn--neon" id="btnClientReport" type="button" hidden>Informe cliente</button>
+        <div class="report-actions">
+          <button class="btn btn--ghost" id="btnStudioReport" type="button" hidden>Informe Estudio (ERS)</button>
+          <button class="btn btn--neon" id="btnClientReport" type="button" hidden>Informe Cliente</button>
+          <button class="btn btn--ghost" id="btnReportPdf" type="button" hidden>Exportar PDF</button>
+        </div>
         <button class="btn btn--ghost" id="btnSeoIndex" type="button" hidden>Reenviar sitemap</button>
         <button class="btn btn--ghost" id="btnGscRefresh" type="button">Actualizar</button>
       </div>
@@ -212,6 +215,47 @@
 
       <p class="notice" id="seoNotice" hidden></p>
       <div class="notice notice--critical" id="seoCritical" hidden></div>
+
+      <section class="source-bar" id="sourceBar" hidden aria-label="Fuentes e Integraciones Conectadas">
+        <p class="source-bar__title">Fuentes e Integraciones Conectadas</p>
+        <div class="source-bar__row">
+          <button type="button" class="source-chip" data-source="gsc">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+            <span class="source-chip__name">Search Console</span>
+            <em class="source-chip__state">Sin datos</em>
+          </button>
+          <button type="button" class="source-chip" data-source="ga4">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V10M12 19V5M19 19v-7"/></svg>
+            <span class="source-chip__name">Google Analytics 4</span>
+            <em class="source-chip__state">Sin conectar</em>
+          </button>
+          <button type="button" class="source-chip" data-source="maps">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z"/><circle cx="12" cy="11" r="2"/></svg>
+            <span class="source-chip__name">Google Maps</span>
+            <em class="source-chip__state">Sin vincular</em>
+          </button>
+          <button type="button" class="source-chip" data-source="serp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+            <span class="source-chip__name">DataForSEO</span>
+            <em class="source-chip__state">Pendiente</em>
+          </button>
+          <button type="button" class="source-chip" data-source="psi">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 8 8"/><path d="M12 12l4-2"/></svg>
+            <span class="source-chip__name">PageSpeed</span>
+            <em class="source-chip__state">Sin score</em>
+          </button>
+          <button type="button" class="source-chip" data-source="gemini">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 5.2L19 10l-5.4 1.8L12 17l-1.6-5.2L5 10l5.4-1.8z"/></svg>
+            <span class="source-chip__name">Gemini AI</span>
+            <em class="source-chip__state">Diagnóstico</em>
+          </button>
+          <button type="button" class="source-chip" data-source="pdf">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
+            <span class="source-chip__name">API2PDF</span>
+            <em class="source-chip__state">Exportación</em>
+          </button>
+        </div>
+      </section>
 
       <div class="seo-kpis" id="seoKpis" hidden>
         <article class="seo-kpi">
@@ -636,7 +680,6 @@
     <div class="brief-toolbar no-print">
       <strong id="briefTitle">Informe SEO</strong>
       <button type="button" class="btn btn--ghost" id="btnReportFresh" hidden>Regenerar redacción</button>
-      <button type="button" class="btn btn--neon" id="btnReportPdf" hidden>Descargar PDF</button>
       <button type="button" class="btn btn--neon" id="btnSeoPrint">Imprimir / PDF</button>
       <button type="button" class="btn btn--ghost" id="btnSeoBriefClose">Cerrar</button>
     </div>
@@ -730,7 +773,7 @@
   </div>
   <div class="chat-backdrop" id="chatBackdrop" hidden></div>
 
-  <script src="app.js?v=20261125a"></script>
+  <script src="app.js?v=20261129b"></script>
   <script src="shell.js?v=20261125b"></script>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
