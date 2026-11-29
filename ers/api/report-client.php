@@ -12,7 +12,7 @@ if (!defined('ERS_LIBRARY')) {
     exit;
 }
 
-const REPORT_CLIENT_VERSION = '2026.11.16-er';
+const REPORT_CLIENT_VERSION = '2026.11.29-intel';
 
 function reportClientCopy(string $lang): array
 {
@@ -816,6 +816,124 @@ function reportClientTopPages(array $dossier): array
     return $rows;
 }
 
+function reportClientVisibility(array $dossier, string $lang): string
+{
+    $copy = [
+        'es' => [
+            'title' => 'Visibilidad en Google y Mapa Local',
+            'onMap' => 'Cuando alguien busca «%s», el negocio aparece en el mapa de Google.',
+            'onMapRank' => 'Cuando alguien busca «%s», el negocio aparece en el mapa de Google, en el puesto %s.',
+            'offMap' => 'Cuando alguien busca «%s», el negocio todavía no aparece en el mapa de Google.',
+            'aiIn' => 'Google arma una respuesta con inteligencia artificial para esa búsqueda y ya nombra al negocio.',
+            'aiOut' => 'Google arma una respuesta con inteligencia artificial para esa búsqueda y todavía no nombra al negocio.',
+            'aiNone' => 'Para esa búsqueda, Google no muestra una respuesta automática.',
+            'ahead' => 'En los resultados, el sitio queda en el puesto %s.',
+            'outside' => 'En los resultados habituales, el sitio todavía no entra en la primera página.',
+            'rivals' => 'Quienes aparecen antes en el mismo rubro son %s.',
+            'clear' => 'En esa búsqueda no hay otros negocios locales por delante en la primera página.',
+            'place' => 'puesto %s',
+        ],
+        'en' => [
+            'title' => 'Visibility on Google and the local map',
+            'onMap' => 'When someone searches “%s”, the business shows on the Google map.',
+            'onMapRank' => 'When someone searches “%s”, the business shows on the Google map, in position %s.',
+            'offMap' => 'When someone searches “%s”, the business is not on the Google map yet.',
+            'aiIn' => 'Google builds an AI answer for that search and already names the business.',
+            'aiOut' => 'Google builds an AI answer for that search and does not name the business yet.',
+            'aiNone' => 'Google does not show an automatic answer for that search.',
+            'ahead' => 'In the regular results, the site is in position %s.',
+            'outside' => 'In the regular results, the site is not on the first page yet.',
+            'rivals' => 'The local businesses showing ahead are %s.',
+            'clear' => 'No other local business is ahead on the first page for that search.',
+            'place' => 'position %s',
+        ],
+        'pt' => [
+            'title' => 'Visibilidade no Google e no mapa local',
+            'onMap' => 'Quando alguém busca «%s», o negócio aparece no mapa do Google.',
+            'onMapRank' => 'Quando alguém busca «%s», o negócio aparece no mapa do Google, na posição %s.',
+            'offMap' => 'Quando alguém busca «%s», o negócio ainda não aparece no mapa do Google.',
+            'aiIn' => 'O Google monta uma resposta com inteligência artificial para essa busca e já cita o negócio.',
+            'aiOut' => 'O Google monta uma resposta com inteligência artificial para essa busca e ainda não cita o negócio.',
+            'aiNone' => 'Nessa busca, o Google não mostra uma resposta automática.',
+            'ahead' => 'Nos resultados, o site fica na posição %s.',
+            'outside' => 'Nos resultados comuns, o site ainda não entra na primeira página.',
+            'rivals' => 'Quem aparece antes no mesmo ramo são %s.',
+            'clear' => 'Nessa busca não há outros negócios locais na frente, na primeira página.',
+            'place' => 'posição %s',
+        ],
+    ][$lang] ?? null;
+    if (!is_array($copy)) {
+        $copy = [];
+    }
+    $title = (string) ($copy['title'] ?? 'Visibilidad en Google y Mapa Local');
+    if (!function_exists('reportSerpHits')) {
+        return '<section class="block"><h2>' . reportE($title) . '</h2><p class="muted">'
+            . reportE(reportMissingLine($lang)) . '</p></section>';
+    }
+    $hits = reportSerpHits($dossier);
+    if ($hits === []) {
+        return '<section class="block"><h2>' . reportE($title) . '</h2><p class="muted">'
+            . reportE(reportMissingLine($lang)) . '</p></section>';
+    }
+    $hit = $hits[0];
+    foreach ($hits as $candidate) {
+        if (($candidate['pack']['position'] ?? null) !== null) {
+            $hit = $candidate;
+            break;
+        }
+    }
+    $pack = $hit['pack'];
+    $keyword = trim((string) ($pack['keyword'] ?? ''));
+    $local = reportLocalPackState($pack);
+    if (!$local['present']) {
+        $map = sprintf((string) ($copy['offMap'] ?? '%s'), $keyword);
+    } elseif ($local['position'] !== null) {
+        $map = sprintf((string) ($copy['onMapRank'] ?? '%s %s'), $keyword, (string) $local['position']);
+    } else {
+        $map = sprintf((string) ($copy['onMap'] ?? '%s'), $keyword);
+    }
+    $aio = is_array($pack['aiOverview'] ?? null)
+        ? $pack['aiOverview']
+        : (is_array($pack['ai_overview'] ?? null) ? $pack['ai_overview'] : []);
+    if (empty($aio['present'])) {
+        $ai = (string) ($copy['aiNone'] ?? '');
+    } elseif (!empty($aio['cited'])) {
+        $ai = (string) ($copy['aiIn'] ?? '');
+    } else {
+        $ai = (string) ($copy['aiOut'] ?? '');
+    }
+    $position = $pack['position'] ?? null;
+    $rankLine = is_numeric($position)
+        ? sprintf((string) ($copy['ahead'] ?? '%s'), (string) (int) $position)
+        : (string) ($copy['outside'] ?? '');
+    $host = (string) ($dossier['host'] ?? '');
+    $names = [];
+    foreach (array_slice(is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [], 0, 3) as $rival) {
+        if (!is_array($rival)) {
+            continue;
+        }
+        $domain = reportHostLabel(trim((string) ($rival['url'] ?? ($rival['domain'] ?? ''))));
+        if ($domain === '' || ($host !== '' && $domain === $host)) {
+            continue;
+        }
+        $rank = is_numeric($rival['rank'] ?? null)
+            ? sprintf((string) ($copy['place'] ?? '%s'), (string) (int) $rival['rank'])
+            : '';
+        $names[] = $rank !== '' ? $domain . ' (' . $rank . ')' : $domain;
+    }
+    $conj = ['es' => 'y', 'en' => 'and', 'pt' => 'e'][$lang] ?? 'y';
+    if ($names === []) {
+        $versus = (string) ($copy['clear'] ?? '');
+    } else {
+        $last = array_pop($names);
+        $list = $names === [] ? (string) $last : implode(', ', $names) . ' ' . $conj . ' ' . $last;
+        $versus = sprintf((string) ($copy['rivals'] ?? '%s'), $list);
+    }
+    return '<section class="block"><h2>' . reportE($title) . '</h2><article class="vis"><p>'
+        . reportE($map) . '</p><p>' . reportE($ai) . '</p><p>' . reportE($rankLine) . '</p><p>'
+        . reportE($versus) . '</p></article></section>';
+}
+
 function reportClientRender(array $m): string
 {
     $t = $m['t'];
@@ -949,6 +1067,11 @@ function reportClientRender(array $m): string
         $opps = '<p class="muted">' . $e($t['nextEmpty']) . '</p>';
     }
 
+    $visibility = reportClientVisibility(is_array($m['dossier'] ?? null) ? $m['dossier'] : [], (string) $m['lang']);
+    $gaps = function_exists('reportSourceGaps')
+        ? reportSourceGaps(is_array($m['dossier'] ?? null) ? $m['dossier'] : [], (string) $m['lang'])
+        : '';
+
     $css = <<<CSS
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; background: #faf7f1; color: #1f1c17; }
@@ -962,7 +1085,7 @@ function reportClientRender(array $m): string
     .page2 { break-before: page; page-break-before: always; }
     .headline { margin: 0 0 18px; font-size: 19px; line-height: 1.35; font-weight: 520; letter-spacing: -.01em; max-width: 34em; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-    .kpi { background: #fff; border-radius: 10px; padding: 14px 14px 12px; min-height: 100px; box-shadow: 0 1px 0 #ece6da; }
+    .kpi { background: #fff; border-radius: 10px; padding: 14px 14px 12px; min-height: 100px; box-shadow: 0 1px 0 #ece6da; break-inside: avoid; page-break-inside: avoid; }
     .kpi span { display: block; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #7a7266; }
     .kpi strong { display: block; margin-top: 8px; font-size: 28px; letter-spacing: -.03em; font-weight: 620; line-height: 1; }
     .kpi em { display: inline-block; margin-top: 10px; font-style: normal; font-size: 11px; padding: 3px 8px; border-radius: 999px; }
@@ -996,7 +1119,10 @@ function reportClientRender(array $m): string
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
     .chip { background: #fff; padding: 6px 12px; font-size: 13px; border-radius: 999px; box-shadow: 0 1px 0 #ece6da; }
     .wins { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-    .wins li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; background: #fff; padding: 12px 14px; border-radius: 10px; break-inside: avoid; }
+    .wins li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; background: #fff; padding: 12px 14px; border-radius: 10px; break-inside: avoid; page-break-inside: avoid; }
+    .vis { background: #fff; border-radius: 10px; padding: 14px 16px; break-inside: avoid; page-break-inside: avoid; }
+    .vis p { margin: 0 0 8px; }
+    .vis p:last-child { margin: 0; }
     .wins .dot { width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: #1f5f4a; }
     .wins strong { font-size: 14px; }
     .wins p { margin: 2px 0 0; color: #6b6458; }
@@ -1019,9 +1145,9 @@ CSS;
         . '</h1><p class="who">' . $e($t['pageHow']) . '</p></div><p class="when">' . $e($m['rangeLabel'])
         . '<br>' . $e($m['generated']) . '</p></header>'
         . '<section class="page"><p class="headline">' . $e($m['headline']) . '</p><div class="kpis" style="grid-template-columns:repeat('
-        . max(1, count($m['kpis'])) . ',1fr)">' . $kpis . '</div>'
+        . max(1, count($m['kpis'])) . ',1fr)">' . $kpis . '</div>' . $gaps
         . $chart . $six . '</section>'
-        . '<section class="page page2">' . $brand . $queries . $pagesBlock . $winsBlock . '</section>'
+        . '<section class="page page2">' . $visibility . $brand . $queries . $pagesBlock . $winsBlock . '</section>'
         . '<section class="page page2">' . $channels
         . '<h2>' . $e($t['done']) . '</h2><ul class="done">' . $done . '</ul>'
         . '<h2>' . $e($t['next']) . '</h2>' . $opps

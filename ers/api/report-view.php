@@ -11,7 +11,7 @@ if (!defined('ERS_LIBRARY')) {
     exit;
 }
 
-const REPORT_HTML_VERSION = '2026.11.21-tuning';
+const REPORT_HTML_VERSION = '2026.11.29-intel';
 
 function reportExtra(string $lang): array
 {
@@ -818,6 +818,318 @@ function reportOpsTable(array $dossier, string $lang, array $copy): string
         . reportE((string) $copy['colQuery']) . '</th></tr></thead><tbody>' . $rows . '</tbody></table></section>';
 }
 
+/** @return array<int, array{path: string, pack: array<string, mixed>}> */
+function reportSerpHits(array $dossier): array
+{
+    $hits = [];
+    $seen = [];
+    foreach ($dossier['pages'] ?? [] as $page) {
+        if (!is_array($page) || !is_array($page['serp'] ?? null)) {
+            continue;
+        }
+        $pack = $page['serp'];
+        $keyword = trim((string) ($pack['keyword'] ?? ''));
+        if ($keyword === '') {
+            continue;
+        }
+        $sig = strtolower($keyword) . '|' . (int) ($pack['locationCode'] ?? 0);
+        if (isset($seen[$sig])) {
+            continue;
+        }
+        $seen[$sig] = true;
+        $hits[] = [
+            'path' => (string) ($page['path'] ?? '/'),
+            'pack' => $pack,
+        ];
+    }
+    return $hits;
+}
+
+/** @param array<string, mixed> $pack @return array{present: bool, position: ?int} */
+function reportLocalPackState(array $pack): array
+{
+    $raw = $pack['localPack'] ?? ($pack['local_pack'] ?? null);
+    if (is_array($raw)) {
+        $pos = $raw['position'] ?? ($raw['rank'] ?? null);
+        $present = !empty($raw['present']) || is_numeric($pos);
+        return ['present' => $present, 'position' => is_numeric($pos) ? (int) $pos : null];
+    }
+    return ['present' => !empty($raw), 'position' => null];
+}
+
+function reportHostLabel(string $value): string
+{
+    $host = parse_url($value, PHP_URL_HOST);
+    if (!is_string($host) || $host === '') {
+        $host = $value;
+    }
+    $host = preg_replace('/^www\./i', '', strtolower($host)) ?? strtolower($host);
+    return $host !== '' ? $host : $value;
+}
+
+function reportMissingLine(string $lang): string
+{
+    return [
+        'es' => 'Sin datos vinculados en este periodo',
+        'en' => 'No linked data for this period',
+        'pt' => 'Sem dados vinculados neste período',
+    ][$lang] ?? 'Sin datos vinculados en este periodo';
+}
+
+function reportSourceGaps(array $dossier, string $lang): string
+{
+    $sources = is_array($dossier['sources'] ?? null) ? $dossier['sources'] : [];
+    $line = reportMissingLine($lang);
+    $labels = [
+        'ga4' => ['es' => 'Google Analytics 4', 'en' => 'Google Analytics 4', 'pt' => 'Google Analytics 4'],
+        'gbp' => ['es' => 'Google Maps', 'en' => 'Google Maps', 'pt' => 'Google Maps'],
+    ];
+    $html = '';
+    foreach ($labels as $key => $names) {
+        if (!empty($sources[$key])) {
+            continue;
+        }
+        $name = $names[$lang] ?? $names['es'];
+        $html .= '<p class="muted source-gap">' . reportE($name . ': ' . $line) . '</p>';
+    }
+    return $html;
+}
+
+function reportIntelBlock(array $dossier, string $lang): string
+{
+    $copy = [
+        'es' => [
+            'title' => 'Inteligencia Competitiva y SERP (DataForSEO)',
+            'kw' => 'Keyword principal',
+            'pos' => 'Posición orgánica',
+            'pack' => 'Local Pack (Google Maps)',
+            'ai' => 'AI Overview',
+            'yes' => 'Sí',
+            'no' => 'No',
+            'out' => 'Fuera del top 10',
+            'packRank' => 'Sí · posición %s',
+            'packYes' => 'Sí · posición no medida en este corte',
+            'aiCited' => 'Sí · el sitio aparece citado',
+            'aiMiss' => 'Sí · el sitio no aparece citado',
+            'domain' => 'Dominio',
+            'place' => 'Posición',
+            'focus' => 'Título / enfoque',
+            'client' => 'Sitio del cliente',
+            'where' => 'Búsqueda medida en %s',
+        ],
+        'en' => [
+            'title' => 'Competitive intelligence and SERP (DataForSEO)',
+            'kw' => 'Primary keyword',
+            'pos' => 'Organic position',
+            'pack' => 'Local Pack (Google Maps)',
+            'ai' => 'AI Overview',
+            'yes' => 'Yes',
+            'no' => 'No',
+            'out' => 'Outside the top 10',
+            'packRank' => 'Yes · position %s',
+            'packYes' => 'Yes · position not measured in this cut',
+            'aiCited' => 'Yes · the site is cited',
+            'aiMiss' => 'Yes · the site is not cited',
+            'domain' => 'Domain',
+            'place' => 'Position',
+            'focus' => 'Title / angle',
+            'client' => 'Client site',
+            'where' => 'Measured in %s',
+        ],
+        'pt' => [
+            'title' => 'Inteligência competitiva e SERP (DataForSEO)',
+            'kw' => 'Palavra principal',
+            'pos' => 'Posição orgânica',
+            'pack' => 'Local Pack (Google Maps)',
+            'ai' => 'AI Overview',
+            'yes' => 'Sim',
+            'no' => 'Não',
+            'out' => 'Fora do top 10',
+            'packRank' => 'Sim · posição %s',
+            'packYes' => 'Sim · posição não medida neste corte',
+            'aiCited' => 'Sim · o site aparece citado',
+            'aiMiss' => 'Sim · o site não aparece citado',
+            'domain' => 'Domínio',
+            'place' => 'Posição',
+            'focus' => 'Título / enfoque',
+            'client' => 'Site do cliente',
+            'where' => 'Busca medida em %s',
+        ],
+    ][$lang] ?? null;
+    $copy = is_array($copy) ? $copy : [];
+    $title = (string) ($copy['title'] ?? 'Inteligencia Competitiva y SERP (DataForSEO)');
+    $hits = reportSerpHits($dossier);
+    if ($hits === []) {
+        return '<section class="block"><h2>' . reportE($title) . '</h2><p class="muted">'
+            . reportE(reportMissingLine($lang)) . '</p></section>';
+    }
+    $hit = $hits[0];
+    foreach ($hits as $candidate) {
+        if (($candidate['pack']['position'] ?? null) !== null) {
+            $hit = $candidate;
+            break;
+        }
+    }
+    $pack = $hit['pack'];
+    $keyword = trim((string) ($pack['keyword'] ?? ''));
+    $position = $pack['position'] ?? null;
+    $posText = is_numeric($position) ? (string) (int) $position : (string) ($copy['out'] ?? 'Fuera del top 10');
+    $local = reportLocalPackState($pack);
+    if (!$local['present']) {
+        $packText = (string) ($copy['no'] ?? 'No');
+    } elseif ($local['position'] !== null) {
+        $packText = sprintf((string) ($copy['packRank'] ?? 'Sí · posición %s'), (string) $local['position']);
+    } else {
+        $packText = (string) ($copy['packYes'] ?? 'Sí');
+    }
+    $aio = is_array($pack['aiOverview'] ?? null)
+        ? $pack['aiOverview']
+        : (is_array($pack['ai_overview'] ?? null) ? $pack['ai_overview'] : []);
+    if (empty($aio['present'])) {
+        $aiText = (string) ($copy['no'] ?? 'No');
+    } elseif (!empty($aio['cited'])) {
+        $aiText = (string) ($copy['aiCited'] ?? 'Sí');
+    } else {
+        $aiText = (string) ($copy['aiMiss'] ?? 'Sí');
+    }
+    $place = trim((string) (($pack['locationLabel'] ?? '') !== '' ? $pack['locationLabel'] : ($pack['locationName'] ?? '')));
+    $facts = '<div class="facts">'
+        . '<div><span>' . reportE((string) ($copy['kw'] ?? '')) . '</span><strong>' . reportE($keyword) . '</strong>'
+        . ($place !== '' ? '<small>' . reportE(sprintf((string) ($copy['where'] ?? '%s'), $place)) . '</small>' : '')
+        . '</div><div><span>' . reportE((string) ($copy['pos'] ?? '')) . '</span><strong>' . reportE($posText) . '</strong></div>'
+        . '<div><span>' . reportE((string) ($copy['pack'] ?? '')) . '</span><strong>' . reportE($packText) . '</strong></div>'
+        . '<div><span>' . reportE((string) ($copy['ai'] ?? '')) . '</span><strong>' . reportE($aiText) . '</strong></div>'
+        . '</div>';
+
+    $host = (string) ($dossier['host'] ?? '');
+    $our = is_array($pack['our'] ?? null) ? $pack['our'] : [];
+    $clientTitle = trim((string) ($our['title'] ?? ''));
+    if ($clientTitle === '') {
+        foreach (is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [] as $row) {
+            if (is_array($row) && ($row['role'] ?? '') === 'ours') {
+                $clientTitle = trim((string) ($row['title'] ?? ''));
+                if ($clientTitle === '') {
+                    $clientTitle = trim((string) ($row['h1'] ?? ''));
+                }
+                break;
+            }
+        }
+    }
+    $rows = '<tr><td><strong>' . reportE($host !== '' ? $host : (string) ($copy['client'] ?? '')) . '</strong><small>'
+        . reportE((string) ($copy['client'] ?? '')) . '</small></td><td>' . reportE($posText) . '</td><td>'
+        . reportE($clientTitle !== '' ? $clientTitle : '—') . '</td></tr>';
+    $rivals = is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [];
+    foreach (array_slice($rivals, 0, 5) as $rival) {
+        if (!is_array($rival)) {
+            continue;
+        }
+        $url = trim((string) ($rival['url'] ?? ''));
+        $domain = reportHostLabel($url !== '' ? $url : (string) ($rival['domain'] ?? ''));
+        if ($domain === '' || ($host !== '' && $domain === $host)) {
+            continue;
+        }
+        $rank = is_numeric($rival['rank'] ?? null) ? (string) (int) $rival['rank'] : '—';
+        $focus = trim((string) ($rival['title'] ?? ''));
+        if ($focus === '') {
+            $focus = trim((string) ($rival['description'] ?? ''));
+        }
+        $rows .= '<tr><td><strong>' . reportE($domain) . '</strong></td><td>' . reportE($rank) . '</td><td>'
+            . reportE($focus !== '' ? $focus : '—') . '</td></tr>';
+    }
+    $table = '<table class="ops serp"><thead><tr><th>' . reportE((string) ($copy['domain'] ?? ''))
+        . '</th><th>' . reportE((string) ($copy['place'] ?? '')) . '</th><th>'
+        . reportE((string) ($copy['focus'] ?? '')) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
+    return '<section class="block"><h2>' . reportE($title) . '</h2>' . $facts . $table . '</section>';
+}
+
+function reportPsiBlock(array $dossier, string $lang): string
+{
+    $copy = [
+        'es' => [
+            'title' => 'Rendimiento técnico (PageSpeed)',
+            'url' => 'URL',
+            'mobile' => 'Móvil',
+            'desktop' => 'Escritorio',
+            'state' => 'Estado',
+            'fast' => 'Rápida',
+            'mid' => 'Media',
+            'slow' => 'Lenta',
+            'none' => 'Sin estado',
+            'deskNone' => 'Sin medición',
+            'note' => 'El laboratorio medido es el celular. Escritorio solo se muestra si el corte ya lo trae.',
+        ],
+        'en' => [
+            'title' => 'Technical performance (PageSpeed)',
+            'url' => 'URL',
+            'mobile' => 'Mobile',
+            'desktop' => 'Desktop',
+            'state' => 'Status',
+            'fast' => 'Fast',
+            'mid' => 'Average',
+            'slow' => 'Slow',
+            'none' => 'No status',
+            'deskNone' => 'Not measured',
+            'note' => 'The lab score on file is mobile. Desktop appears only when the cut already includes it.',
+        ],
+        'pt' => [
+            'title' => 'Desempenho técnico (PageSpeed)',
+            'url' => 'URL',
+            'mobile' => 'Celular',
+            'desktop' => 'Desktop',
+            'state' => 'Estado',
+            'fast' => 'Rápida',
+            'mid' => 'Média',
+            'slow' => 'Lenta',
+            'none' => 'Sem estado',
+            'deskNone' => 'Sem medição',
+            'note' => 'O laboratório medido é o celular. Desktop só aparece se o corte já o trouxer.',
+        ],
+    ][$lang] ?? [];
+    $title = (string) ($copy['title'] ?? 'Rendimiento técnico (PageSpeed)');
+    $pages = is_array($dossier['psi']['pages'] ?? null) ? $dossier['psi']['pages'] : [];
+    $rows = '';
+    foreach ($pages as $url => $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $score = is_numeric($row['score'] ?? null) ? (int) $row['score'] : null;
+        $desktop = null;
+        if (is_numeric($row['scoreDesktop'] ?? null)) {
+            $desktop = (int) $row['scoreDesktop'];
+        } elseif (is_array($row['desktop'] ?? null) && is_numeric($row['desktop']['score'] ?? null)) {
+            $desktop = (int) $row['desktop']['score'];
+        }
+        $field = strtoupper((string) ($row['field'] ?? ''));
+        if ($score === null && $desktop === null && $field === '') {
+            continue;
+        }
+        $state = match ($field) {
+            'FAST' => (string) ($copy['fast'] ?? 'Rápida'),
+            'AVERAGE' => (string) ($copy['mid'] ?? 'Media'),
+            'SLOW' => (string) ($copy['slow'] ?? 'Lenta'),
+            default => $score === null
+                ? (string) ($copy['none'] ?? 'Sin estado')
+                : ($score >= 90
+                    ? (string) ($copy['fast'] ?? 'Rápida')
+                    : ($score < 50 ? (string) ($copy['slow'] ?? 'Lenta') : (string) ($copy['mid'] ?? 'Media'))),
+        };
+        $path = function_exists('dossierNormPath') ? dossierNormPath((string) $url) : (string) $url;
+        $rows .= '<tr><td><strong>' . reportE($path !== '' ? $path : (string) $url) . '</strong></td><td>'
+            . reportE($score === null ? '—' : (string) $score) . '</td><td>'
+            . reportE($desktop === null ? (string) ($copy['deskNone'] ?? 'Sin medición') : (string) $desktop) . '</td><td>'
+            . reportE($state) . '</td></tr>';
+    }
+    if ($rows === '') {
+        return '<section class="block"><h2>' . reportE($title) . '</h2><p class="muted">'
+            . reportE(reportMissingLine($lang)) . '</p></section>';
+    }
+    return '<section class="block"><h2>' . reportE($title) . '</h2><table class="ops psi"><thead><tr><th>'
+        . reportE((string) ($copy['url'] ?? 'URL')) . '</th><th>' . reportE((string) ($copy['mobile'] ?? ''))
+        . '</th><th>' . reportE((string) ($copy['desktop'] ?? '')) . '</th><th>'
+        . reportE((string) ($copy['state'] ?? '')) . '</th></tr></thead><tbody>' . $rows
+        . '</tbody></table><p class="muted">' . reportE((string) ($copy['note'] ?? '')) . '</p></section>';
+}
+
 function reportRender(array $model): string
 {
     $lang = (string) $model['lang'];
@@ -925,7 +1237,7 @@ function reportRender(array $model): string
     .light strong { display: block; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
     .light p { margin: 2px 0 0; font-size: 16px; line-height: 1.35; max-width: 62ch; }
     .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-    .kpi { background: #fff; border-top: 3px solid #ff8a3d; padding: 12px 12px 10px; min-height: 92px; }
+    .kpi { background: #fff; border-top: 3px solid #ff8a3d; padding: 12px 12px 10px; min-height: 92px; break-inside: avoid; page-break-inside: avoid; }
     .kpi span { display: block; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: #78716c; }
     .kpi strong { display: block; margin-top: 6px; font-size: 26px; letter-spacing: -.03em; font-weight: 620; line-height: 1; }
     .kpi em, .kpi small { display: block; margin-top: 6px; font-style: normal; font-size: 11px; color: #78716c; }
@@ -936,6 +1248,11 @@ function reportRender(array $model): string
     .swatch { width: 10px; height: 10px; display: inline-block; margin-right: 4px; }
     .swatch--now { background: #ff8a3d; }
     .horizons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 0 0 10px; }
+    .facts div { background: #fff; padding: 10px 12px; break-inside: avoid; page-break-inside: avoid; }
+    .facts span { display: block; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: #78716c; }
+    .facts strong { display: block; margin-top: 4px; font-size: 14px; font-weight: 620; }
+    .facts small, .ops small { display: block; color: #78716c; font-size: 10px; }
     .horizon { background: #fff; padding: 12px; break-inside: avoid; page-break-inside: avoid; }
     .horizon h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #ff8a3d; }
     .horizon dl { margin: 0; }
@@ -948,6 +1265,7 @@ function reportRender(array $model): string
     table.ops { width: 100%; border-collapse: collapse; background: #fff; font-size: 12px; }
     table.ops th { text-align: left; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: #78716c; padding: 7px 8px; border-bottom: 1px solid #e7e5e4; }
     table.ops td { padding: 7px 8px; border-bottom: 1px solid #f4efe6; vertical-align: top; }
+    table.ops, table.serp { break-inside: avoid; page-break-inside: avoid; }
     table.ops tr { break-inside: avoid; page-break-inside: avoid; }
     .swatch--prev { background: #d9d3c7; }
     .mixbar { display: flex; height: 14px; background: #e7e5e4; overflow: hidden; }
@@ -984,8 +1302,8 @@ CSS;
         . $e($model['rangeLabel']) . '<br>' . $e($model['generated']) . '</p></header>'
         . '<section class="page"><div class="light is-' . $e($tone) . '"><i></i><div><strong>' . $e($lightWord)
         . '</strong><p>' . $e((string) $model['verdict']) . '</p></div></div>'
-        . '<div class="kpis">' . $kpis . '</div>' . ($model['horizons'] ?? '') . $chart . $channels . $queryBlock . '</section>'
-        . '<section class="page page2">' . ($model['opsPages'] ?? '') . $nowBlock . $doneBlock
+        . '<div class="kpis">' . $kpis . '</div>' . ($model['sourceGaps'] ?? '') . ($model['horizons'] ?? '') . $chart . $channels . $queryBlock . '</section>'
+        . '<section class="page page2">' . ($model['intel'] ?? '') . ($model['speedPages'] ?? '') . ($model['opsPages'] ?? '') . $nowBlock . $doneBlock
         . '<h2>' . $e($copy['found']) . '</h2>' . $found
         . ($moves !== '' ? '<h2>' . $e($copy['next']) . '</h2>' . $moves : '')
         . '<div class="foot"><p class="note">' . $e($copy['footnote']) . ' · ' . $e($model['host']) . '</p>'
@@ -1169,6 +1487,9 @@ function reportCompose(string $dataDir, array $sa, string $host, string $lang, b
         'channels' => reportChannelSlices($dossier, $lang, $copy),
         'queries' => reportTopQueries($dossier, 3),
         'horizons' => reportHorizonBlock($dossier, $lang, $copy),
+        'sourceGaps' => reportSourceGaps($dossier, $lang),
+        'intel' => reportIntelBlock($dossier, $lang),
+        'speedPages' => reportPsiBlock($dossier, $lang),
         'opsPages' => reportOpsTable($dossier, $lang, $copy),
         'tasks' => array_slice($dossier['tasks'] ?? [], 0, 4),
         'now' => $now,
