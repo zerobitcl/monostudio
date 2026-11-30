@@ -33,9 +33,9 @@ const SEO_AUDIT_DOM_BUDGET = 42;
 const SEO_AUDIT_DOM_TTL = 604800; // 7 días: re-scrape si el HTML cambió de firma
 const SEO_AUDIT_REPO_TTL = 21600; // 6 h
 const SEO_AUDIT_REPO_BYTES = 110000;
-const SEO_AUDIT_AI_TIMEOUT = 75;
+const SEO_AUDIT_AI_TIMEOUT = 90;
 const SEO_AUDIT_VERSION = '2026.11.21-tuning';
-const SEO_AUDIT_PLAN_SCHEMA = '2026.11.26-decant';
+const SEO_AUDIT_PLAN_SCHEMA = '2026.11.30-director-3capas';
 
 if ($seoAuditStandalone) {
     header('X-Content-Type-Options: nosniff');
@@ -1235,14 +1235,83 @@ function seoAuditRunRepoScan(string $dataDir, string $host, string $repoRaw, boo
     return $payload;
 }
 
+function seoAuditLayerKey(string $rawLayer, string $categoria = ''): string
+{
+    $norm = strtolower(trim($rawLayer));
+    if (in_array($norm, ['tecnica', 'técnica', 'technical'], true)) {
+        return 'tecnica';
+    }
+    if (in_array($norm, ['competitiva', 'competencia', 'competitive', 'geo'], true)) {
+        return 'competitiva';
+    }
+    if (in_array($norm, ['comercial', 'conversion', 'conversión', 'cro'], true)) {
+        return 'comercial';
+    }
+    return match ($categoria) {
+        'tecnico' => 'tecnica',
+        'conversion' => 'comercial',
+        default => 'competitiva',
+    };
+}
+
+function seoAuditLayerLabel(string $layerKey): string
+{
+    return match ($layerKey) {
+        'tecnica' => 'Técnica',
+        'comercial' => 'Comercial',
+        default => 'Competitiva',
+    };
+}
+
+/** @return list<string> */
+function seoAuditNormalizeSources(mixed $rawSources, string $layerKey = 'competitiva'): array
+{
+    $allowed = [
+        'gsc' => 'GSC',
+        'search console' => 'GSC',
+        'ga4' => 'GA4',
+        'analytics' => 'GA4',
+        'dataforseo' => 'DataForSEO',
+        'serp' => 'DataForSEO',
+        'maps' => 'Maps',
+        'google maps' => 'Maps',
+        'gbp' => 'Maps',
+        'pagespeed' => 'PageSpeed',
+        'psi' => 'PageSpeed',
+        'html' => 'HTML',
+        'dom' => 'HTML',
+    ];
+    $list = [];
+    if (is_string($rawSources)) {
+        $rawSources = preg_split('/[,+|\/]+/', $rawSources) ?: [];
+    }
+    if (is_array($rawSources)) {
+        foreach ($rawSources as $item) {
+            $k = strtolower(trim((string) $item));
+            $mapped = $allowed[$k] ?? '';
+            if ($mapped !== '' && !in_array($mapped, $list, true)) {
+                $list[] = $mapped;
+            }
+        }
+    }
+    if ($list === []) {
+        $list = match ($layerKey) {
+            'tecnica' => ['GSC', 'PageSpeed'],
+            'comercial' => ['GA4', 'Maps'],
+            default => ['GSC', 'DataForSEO'],
+        };
+    }
+    return array_slice($list, 0, 4);
+}
+
 function seoAuditCursorSchema(): array
 {
     $str = ['type' => 'string'];
     $enum = static fn (array $values) => ['type' => 'string', 'enum' => $values];
-    $obj = static fn (array $props) => [
+    $obj = static fn (array $props, ?array $req = null) => [
         'type' => 'object',
         'properties' => $props,
-        'required' => array_keys($props),
+        'required' => $req ?? array_keys($props),
     ];
 
     return $obj([
@@ -1252,10 +1321,18 @@ function seoAuditCursorSchema(): array
             'items' => $obj([
                 'id' => $str,
                 'titulo' => $str,
+                'layer' => $enum(['tecnica', 'competitiva', 'comercial']),
+                'fuentes' => [
+                    'type' => 'array',
+                    'items' => $enum(['GSC', 'GA4', 'DataForSEO', 'Maps', 'PageSpeed', 'HTML']),
+                ],
                 'categoria' => $enum(['conversion', 'seo', 'geo', 'tecnico']),
                 'impacto' => $enum(['alto', 'medio']),
+                'archivo' => $str,
+                'url' => $str,
                 'evidencia' => $str,
                 'accion' => $str,
+                'cursor_spec' => $str,
             ]),
         ],
         'cambios_cursor' => [
@@ -1361,41 +1438,69 @@ function seoAuditSanitizeCursor(array $raw, string $host, array $knownUrls, arra
     ];
 }
 
-function seoAuditFallbackPlan(array $sprint): array
+function seoAuditFallbackPlan(array $sprint, array $dossier = []): array
 {
     $acciones = [];
     $cursor = [];
-    foreach (array_slice($sprint, 0, 5) as $finding) {
+    foreach (array_slice($sprint, 0, 6) as $finding) {
         if (!is_array($finding)) {
             continue;
         }
         $category = (string) ($finding['category'] ?? '');
         $cat = match ($category) {
-            'conversion' => 'conversion',
+            'conversion', 'local' => 'conversion',
             'geo' => 'geo',
             'index', 'speed' => 'tecnico',
             default => 'seo',
         };
+        $layer = seoAuditLayerKey('', $cat);
+        $fuentes = match ($category) {
+            'conversion' => !empty($dossier['sources']['ga4']) ? ['GA4', 'HTML'] : ['GSC', 'HTML'],
+            'local' => !empty($dossier['sources']['gbp']) ? ['Maps', 'HTML'] : ['GSC', 'HTML'],
+            'speed' => ['PageSpeed', 'GSC'],
+            'index' => ['GSC', 'HTML'],
+            'geo' => !empty($dossier['sources']['serp']) ? ['DataForSEO', 'GSC'] : ['GSC', 'HTML'],
+            default => ['GSC', 'HTML'],
+        };
         $sev = (int) ($finding['severity'] ?? 1);
+        $file = trim((string) ($finding['file'] ?? ''));
+        $url = (string) ($finding['url'] ?? '');
+        $tech = ersClip((string) ($finding['techText'] ?? ''), 400);
+        $targetHint = $file !== '' ? $file : 'index.html';
+        $spec = 'Editar ' . $targetHint . ($url !== '' ? ' (' . $url . ')' : '')
+            . ' usando únicamente HTML5 semántico (jerarquía H1-H3 estricta), CSS3 nativo y Vanilla JS. '
+            . $tech;
         $acciones[] = [
             'id' => (string) ($finding['id'] ?? ''),
             'titulo' => (string) ($finding['lines']['es']['title'] ?? $finding['kind'] ?? 'Hallazgo'),
+            'layer' => $layer,
+            'layerLabel' => seoAuditLayerLabel($layer),
+            'fuentes' => $fuentes,
+            'fuentesLabel' => implode(' + ', $fuentes),
             'categoria' => $cat,
             'impacto' => $sev >= 3 ? 'alto' : 'medio',
+            'archivo' => $file,
+            'url' => $url,
             'evidencia' => ersClip((string) ($finding['techText'] ?? ''), 240),
-            'accion' => ersClip((string) ($finding['techText'] ?? ''), 400),
+            'accion' => $tech,
+            'cursor_spec' => ersClip($spec, 1200),
         ];
-        $file = trim((string) ($finding['file'] ?? ''));
         if ($file !== '') {
             $cursor[] = [
                 'archivo' => $file,
-                'cambio' => ersClip((string) ($finding['techText'] ?? ''), 400),
-                'url' => (string) ($finding['url'] ?? ''),
+                'cambio' => $tech,
+                'url' => $url,
             ];
         }
     }
+    $search = is_array($dossier['search'] ?? null) ? $dossier['search'] : [];
+    $clicks = (int) ($search['clicks'] ?? 0);
+    $contacts = (int) ($dossier['ga']['contacts'] ?? 0);
+    $diag = 'Respaldo determinista activo sobre ' . $clicks . ' clics (28d)'
+        . (!empty($dossier['sources']['ga4']) ? ' y ' . $contacts . ' contactos medidos en GA4.' : ' (GA4 sin vincular).')
+        . "\nLas prioridades salen directamente de los hallazgos técnicos, competitivos y de conversión medidos.";
     return [
-        'diagnostico_ejecutivo' => 'La redacción automática no llegó. El orden sale de los hallazgos medidos, no de una opinión.',
+        'diagnostico_ejecutivo' => $diag,
         'top_acciones' => $acciones,
         'cambios_cursor' => $cursor,
     ];
@@ -1668,6 +1773,57 @@ function seoAuditResolveKnownFile(string $file, array $knownPaths): string
     return '';
 }
 
+/**
+ * Resuelve ruta real del repo si existe; si no hay repo o es un archivo nuevo a crear
+ * (llms.txt, sitemap.xml, landing comunal, módulo Vanilla JS/CSS/PHP), sanea la ruta relativa
+ * bloqueando plugins WP, frameworks pesados o path traversal.
+ */
+function seoAuditSanitizeFileTarget(string $file, array $knownPaths): string
+{
+    $resolved = seoAuditResolveKnownFile($file, $knownPaths);
+    if ($resolved !== '') {
+        return $resolved;
+    }
+    $clean = trim(str_replace('\\', '/', $file));
+    $clean = ltrim($clean, './');
+    $clean = ltrim($clean, '/');
+    if ($clean === '' || str_contains($clean, '..')) {
+        return '';
+    }
+    $lower = strtolower($clean);
+    if (
+        str_contains($lower, 'wp-content/plugins')
+        || str_contains($lower, 'node_modules')
+        || preg_match('#\.(jsx|tsx|vue|svelte)$#i', $clean)
+    ) {
+        return '';
+    }
+    if (!preg_match('#^[a-zA-Z0-9_./-]+\.(html|htm|php|css|js|xml|txt|json|svg)$#i', $clean)) {
+        return '';
+    }
+    return ersClip($clean, 240);
+}
+
+/**
+ * Acepta URLs existentes del inventario y también nuevas rutas internas válidas del dominio
+ * cuando Gemini propone crear una landing comunal/servicio o llms.txt.
+ */
+function seoAuditResolveTargetUrl(string $url, string $host, array $knownUrls): string
+{
+    $known = seoAuditResolveKnownUrl($url, $host, $knownUrls);
+    if ($known !== '') {
+        return $known;
+    }
+    $url = trim($url);
+    if ($url === '' || $host === '') {
+        return '';
+    }
+    if ($url[0] === '/' && preg_match('#^/[a-zA-Z0-9_./-]*$#', $url) && !str_contains($url, '..')) {
+        return 'https://' . $host . $url;
+    }
+    return '';
+}
+
 function seoAuditSanitizePlan(array $raw, array $sprint, string $host, array $knownUrls, array $knownPaths): array
 {
     $clip = static fn ($value, int $limit): string => ersClip(trim((string) $value), $limit);
@@ -1684,15 +1840,15 @@ function seoAuditSanitizePlan(array $raw, array $sprint, string $host, array $kn
         if ($line === '') {
             continue;
         }
-        $diag[] = $clip($line, 280);
-        if (count($diag) >= 3) {
+        $diag[] = $clip($line, 340);
+        if (count($diag) >= 4) {
             break;
         }
     }
 
     $used = [];
     $acciones = [];
-    foreach (array_slice(is_array($raw['top_acciones'] ?? null) ? $raw['top_acciones'] : [], 0, 8) as $row) {
+    foreach (array_slice(is_array($raw['top_acciones'] ?? null) ? $raw['top_acciones'] : [], 0, 9) as $row) {
         if (!is_array($row)) {
             continue;
         }
@@ -1702,7 +1858,7 @@ function seoAuditSanitizePlan(array $raw, array $sprint, string $host, array $kn
         }
         $id = trim((string) ($row['id'] ?? ''));
         if (!isset($sprintById[$id])) {
-            $id = '';
+            $matchedId = '';
             $needle = strtolower($titulo);
             foreach ($sprintById as $sid => $finding) {
                 if (isset($used[$sid])) {
@@ -1710,56 +1866,131 @@ function seoAuditSanitizePlan(array $raw, array $sprint, string $host, array $kn
                 }
                 $known = strtolower((string) ($finding['lines']['es']['title'] ?? ''));
                 if ($known !== '' && (str_contains($needle, $known) || str_contains($known, $needle))) {
-                    $id = $sid;
+                    $matchedId = $sid;
                     break;
                 }
             }
-        }
-        if ($id === '' || isset($used[$id]) || !isset($sprintById[$id])) {
-            $id = '';
-            foreach ($sprintById as $sid => $_) {
-                if (!isset($used[$sid])) {
-                    $id = $sid;
-                    break;
-                }
+            if ($matchedId !== '') {
+                $id = $matchedId;
             }
         }
+        // Si la acción es evolutiva (CRO, comparativa SERP, landing comunal, JS nativo) y no mapea
+        // a un hallazgo previo, conserva un ID propio estable sin secuestrar otro findingId.
         if ($id === '' || isset($used[$id])) {
-            $id = 'accion|' . substr(md5($titulo), 0, 12);
+            $slug = preg_replace('/[^a-z0-9-]+/', '-', strtolower($id)) ?? '';
+            $slug = trim($slug, '-');
+            $id = ($slug !== '' && !isset($used['accion|' . $slug]))
+                ? 'accion|' . substr($slug, 0, 48)
+                : 'accion|' . substr(md5($titulo . '|' . ($row['archivo'] ?? '') . '|' . ($row['url'] ?? '')), 0, 12);
         }
         $used[$id] = true;
-        $categoria = (string) ($row['categoria'] ?? '');
-        $impacto = (string) ($row['impacto'] ?? '');
+
+        $linkedFinding = $sprintById[$id] ?? null;
+        $categoriaRaw = (string) ($row['categoria'] ?? '');
+        $categoria = in_array($categoriaRaw, ['conversion', 'seo', 'geo', 'tecnico'], true) ? $categoriaRaw : 'seo';
+        $layer = seoAuditLayerKey((string) ($row['layer'] ?? ''), $categoria);
+        $fuentes = seoAuditNormalizeSources($row['fuentes'] ?? null, $layer);
+        $impacto = in_array((string) ($row['impacto'] ?? ''), ['alto', 'medio'], true) ? (string) $row['impacto'] : 'alto';
+
+        $archivo = seoAuditSanitizeFileTarget((string) ($row['archivo'] ?? ''), $knownPaths);
+        if ($archivo === '' && is_array($linkedFinding) && trim((string) ($linkedFinding['file'] ?? '')) !== '') {
+            $archivo = trim((string) $linkedFinding['file']);
+        }
+        $url = seoAuditResolveTargetUrl((string) ($row['url'] ?? ''), $host, $knownUrls);
+        if ($url === '' && is_array($linkedFinding)) {
+            $url = (string) ($linkedFinding['url'] ?? '');
+            if ($url === '' && is_array($linkedFinding['evidence']['sampleUrls'] ?? null)) {
+                $url = (string) ($linkedFinding['evidence']['sampleUrls'][0] ?? '');
+            }
+        }
+
+        $accionText = $clip($row['accion'] ?? '', 480);
+        $cursorSpec = $clip($row['cursor_spec'] ?? $row['cursorSpec'] ?? '', 1400);
+        if ($cursorSpec === '' && $accionText !== '') {
+            $cursorSpec = $clip(
+                ($archivo !== '' ? "Archivo objetivo: {$archivo}. " : '')
+                . ($url !== '' ? "URL: {$url}. " : '')
+                . $accionText,
+                1400
+            );
+        }
+
         $acciones[] = [
             'id' => $clip($id, 200),
             'titulo' => $titulo,
-            'categoria' => in_array($categoria, ['conversion', 'seo', 'geo', 'tecnico'], true) ? $categoria : 'seo',
-            'impacto' => in_array($impacto, ['alto', 'medio'], true) ? $impacto : 'medio',
-            'evidencia' => $clip($row['evidencia'] ?? '', 240),
-            'accion' => $clip($row['accion'] ?? '', 400),
+            'layer' => $layer,
+            'layerLabel' => seoAuditLayerLabel($layer),
+            'fuentes' => $fuentes,
+            'fuentesLabel' => implode(' + ', $fuentes),
+            'categoria' => $categoria,
+            'impacto' => $impacto,
+            'archivo' => $archivo,
+            'url' => $url,
+            'evidencia' => $clip($row['evidencia'] ?? '', 300),
+            'accion' => $accionText,
+            'cursor_spec' => $cursorSpec,
         ];
-        if (count($acciones) >= 5) {
+        if (count($acciones) >= 7) {
             break;
         }
     }
 
+    // Orden estricto: impacto alto primero, preservando el orden estratégico interno de Gemini.
+    $indexed = [];
+    foreach ($acciones as $idx => $item) {
+        $indexed[] = ['idx' => $idx, 'w' => ($item['impacto'] ?? '') === 'alto' ? 2 : 1, 'item' => $item];
+    }
+    usort($indexed, static fn (array $a, array $b): int => ($b['w'] <=> $a['w']) ?: ($a['idx'] <=> $b['idx']));
+    $acciones = array_map(static fn (array $x): array => $x['item'], $indexed);
+
     $cursor = [];
+    $seenFiles = [];
     foreach (array_slice(is_array($raw['cambios_cursor'] ?? null) ? $raw['cambios_cursor'] : [], 0, 16) as $row) {
         if (!is_array($row)) {
             continue;
         }
-        $cambio = $clip($row['cambio'] ?? '', 400);
-        $archivo = seoAuditResolveKnownFile((string) ($row['archivo'] ?? ''), $knownPaths);
+        $cambio = $clip($row['cambio'] ?? '', 520);
+        $archivo = seoAuditSanitizeFileTarget((string) ($row['archivo'] ?? ''), $knownPaths);
         if ($cambio === '' || $archivo === '') {
             continue;
         }
+        $sig = strtolower($archivo) . '|' . substr(md5($cambio), 0, 8);
+        if (isset($seenFiles[$sig])) {
+            continue;
+        }
+        $seenFiles[$sig] = true;
         $cursor[] = [
             'archivo' => $archivo,
             'cambio' => $cambio,
-            'url' => seoAuditResolveKnownUrl((string) ($row['url'] ?? ''), $host, $knownUrls),
+            'url' => seoAuditResolveTargetUrl((string) ($row['url'] ?? ''), $host, $knownUrls),
         ];
         if (count($cursor) >= 12) {
             break;
+        }
+    }
+
+    // Si alguna acción tiene archivo y no quedó en cambios_cursor, sumarla para que #cursorFiles quede completo.
+    foreach ($acciones as $acc) {
+        if (count($cursor) >= 12) {
+            break;
+        }
+        $archivo = (string) ($acc['archivo'] ?? '');
+        if ($archivo === '') {
+            continue;
+        }
+        $already = false;
+        foreach ($cursor as $existing) {
+            if (strcasecmp($existing['archivo'], $archivo) === 0) {
+                $already = true;
+                break;
+            }
+        }
+        if (!$already) {
+            $cursor[] = [
+                'archivo' => $archivo,
+                'cambio' => $clip(($acc['cursor_spec'] ?? '') !== '' ? $acc['cursor_spec'] : ($acc['accion'] ?? $acc['titulo']), 520),
+                'url' => (string) ($acc['url'] ?? ''),
+            ];
         }
     }
 
@@ -1776,31 +2007,46 @@ function seoAuditEnsurePaaAction(array $acciones, array $paa): array
         return $acciones;
     }
     foreach ($acciones as $accion) {
-        $blob = strtolower((string) ($accion['accion'] ?? '') . ' ' . (string) ($accion['titulo'] ?? '') . ' ' . (string) ($accion['evidencia'] ?? ''));
+        $blob = strtolower(
+            (string) ($accion['accion'] ?? '') . ' '
+            . (string) ($accion['titulo'] ?? '') . ' '
+            . (string) ($accion['evidencia'] ?? '') . ' '
+            . (string) ($accion['cursor_spec'] ?? '')
+        );
         if (str_contains($blob, 'faq') || str_contains($blob, 'answer-first') || str_contains($blob, 'answer first') || str_contains($blob, 'people also')) {
             return $acciones;
         }
     }
     $question = $paa[0];
-    $extra = 'Convertí la pregunta «' . $question . '» en un bloque answer-first (párrafo corto al inicio) y en Schema FAQ o Service.';
+    $extra = 'Incluí respuesta directa answer-first (40-60 palabras bajo H2) para «' . $question . '» y conectala al grafo JSON-LD FAQPage/Service mediante @id.';
     if ($acciones === []) {
         return [[
             'id' => 'accion|paa',
-            'titulo' => 'Responder la pregunta que ya muestra Google',
+            'titulo' => 'Capturar respuesta directa y FAQ del SERP',
+            'layer' => 'competitiva',
+            'layerLabel' => 'Competitiva',
+            'fuentes' => ['DataForSEO', 'GSC'],
+            'fuentesLabel' => 'DataForSEO + GSC',
             'categoria' => 'geo',
             'impacto' => 'alto',
-            'evidencia' => 'People Also Ask: ' . ersClip($question, 160),
-            'accion' => ersClip($extra, 400),
+            'archivo' => 'index.html',
+            'url' => '',
+            'evidencia' => 'People Also Ask detectado en DataForSEO: ' . ersClip($question, 160),
+            'accion' => ersClip($extra, 480),
+            'cursor_spec' => ersClip('En index.html (o landing principal de la query), añadir sección semántica <section> con <h2>' . $question . '</h2>, párrafo inicial de respuesta directa (40-60 palabras) y bloque JSON-LD FAQPage enlazado por @id.', 1200),
         ]];
     }
     $idx = count($acciones) - 1;
     foreach ($acciones as $i => $accion) {
-        if (($accion['categoria'] ?? '') === 'geo') {
+        if (($accion['layer'] ?? '') === 'competitiva' || ($accion['categoria'] ?? '') === 'geo') {
             $idx = $i;
             break;
         }
     }
-    $acciones[$idx]['accion'] = ersClip(trim((string) ($acciones[$idx]['accion'] ?? '') . ' ' . $extra), 400);
+    $acciones[$idx]['accion'] = ersClip(trim((string) ($acciones[$idx]['accion'] ?? '') . ' ' . $extra), 480);
+    if (!empty($acciones[$idx]['cursor_spec'])) {
+        $acciones[$idx]['cursor_spec'] = ersClip(trim((string) $acciones[$idx]['cursor_spec'] . ' ' . $extra), 1400);
+    }
     return $acciones;
 }
 
@@ -1819,21 +2065,34 @@ function seoAuditLegacyCambios(array $acciones, array $sprint): array
             continue;
         }
         $finding = $byId[(string) ($accion['id'] ?? '')] ?? null;
-        $url = is_array($finding) ? (string) ($finding['url'] ?? '') : '';
-        if ($url === '' && is_array($finding) && is_array($finding['evidence']['sampleUrls'] ?? null)) {
-            $url = (string) ($finding['evidence']['sampleUrls'][0] ?? '');
+        $url = trim((string) ($accion['url'] ?? ''));
+        if ($url === '' && is_array($finding)) {
+            $url = (string) ($finding['url'] ?? '');
+            if ($url === '' && is_array($finding['evidence']['sampleUrls'] ?? null)) {
+                $url = (string) ($finding['evidence']['sampleUrls'][0] ?? '');
+            }
         }
-        $archivo = is_array($finding) ? (string) ($finding['file'] ?? '') : '';
+        $archivo = trim((string) ($accion['archivo'] ?? ''));
+        if ($archivo === '' && is_array($finding)) {
+            $archivo = (string) ($finding['file'] ?? '');
+        }
         $evidencia = trim((string) ($accion['evidencia'] ?? ''));
         $texto = trim((string) ($accion['accion'] ?? ''));
+        $layer = seoAuditLayerKey((string) ($accion['layer'] ?? ''), (string) ($accion['categoria'] ?? ''));
+        $fuentes = seoAuditNormalizeSources($accion['fuentes'] ?? null, $layer);
         $row = [
             'titulo' => (string) ($accion['titulo'] ?? ''),
-            'porque' => ersClip(trim($evidencia . ($evidencia !== '' && $texto !== '' ? ' ' : '') . $texto), 420),
+            'porque' => ersClip(trim($evidencia . ($evidencia !== '' && $texto !== '' ? ' ' : '') . $texto), 460),
             'impacto' => (string) ($accion['impacto'] ?? 'medio'),
             'esfuerzo' => 'medio',
             'url' => $url,
             'archivo' => $archivo,
             'findingId' => (string) ($accion['id'] ?? ''),
+            'layer' => $layer,
+            'layerLabel' => seoAuditLayerLabel($layer),
+            'fuentes' => $fuentes,
+            'fuentesLabel' => implode(' + ', $fuentes),
+            'cursorSpec' => trim((string) ($accion['cursor_spec'] ?? '')),
         ];
         $row['key'] = seoAuditCambioKey($row);
         $out[] = $row;
@@ -2035,7 +2294,426 @@ function seoAuditDomBrief(array $dossier, array $findings): string
 }
 
 /**
- * Prompt Cursor: primero el juicio de Gemini, después los datos medidos sin parafrasear.
+ * Construye el contexto estructurado y compacto de las 5 APIs reales de $dossier para Gemini.
+ * Si una fuente no tiene datos para este sitio, se marca explícitamente como "sin_datos".
+ */
+function seoAuditUnifiedContext(array $dossier): array
+{
+    $host = (string) ($dossier['host'] ?? '');
+    $sources = is_array($dossier['sources'] ?? null) ? $dossier['sources'] : [];
+    $missing = [];
+    $missingNotes = [];
+
+    // 1. Search Console (GSC)
+    $gscCtx = 'sin_datos';
+    if (!empty($sources['gsc'])) {
+        $search = is_array($dossier['search'] ?? null) ? $dossier['search'] : [];
+        $kw = is_array($dossier['keywords'] ?? null) ? $dossier['keywords'] : [];
+        $buckets = is_array($kw['buckets'] ?? null) ? $kw['buckets'] : [];
+        $pages = is_array($dossier['pages'] ?? null) ? $dossier['pages'] : [];
+        $inv = is_array($dossier['inventory'] ?? null) ? $dossier['inventory'] : [];
+
+        $opp = [];
+        $seenQ = [];
+        foreach (array_merge($buckets['striking'] ?? [], $buckets['lowCtr'] ?? []) as $qRow) {
+            if (!is_array($qRow)) {
+                continue;
+            }
+            $qText = trim((string) ($qRow['q'] ?? ''));
+            if ($qText === '' || isset($seenQ[strtolower($qText)])) {
+                continue;
+            }
+            $seenQ[strtolower($qText)] = true;
+            $opp[] = [
+                'query' => $qText,
+                'url' => dossierNormPath((string) ($qRow['page'] ?? '/')),
+                'impresiones' => (int) ($qRow['impressions'] ?? 0),
+                'clics' => (int) ($qRow['clicks'] ?? 0),
+                'ctr_pct' => round(((float) ($qRow['ctr'] ?? 0)) * 100, 1),
+                'posicion' => round((float) ($qRow['position'] ?? 0), 1),
+                'clics_potenciales' => (int) ($qRow['gain'] ?? $qRow['ctrGain'] ?? 0),
+            ];
+            if (count($opp) >= 8) {
+                break;
+            }
+        }
+
+        $topQueries = [];
+        foreach (array_slice($buckets['top'] ?? [], 0, 6) as $qRow) {
+            if (!is_array($qRow)) {
+                continue;
+            }
+            $topQueries[] = [
+                'query' => (string) ($qRow['q'] ?? ''),
+                'clics' => (int) ($qRow['clicks'] ?? 0),
+                'impresiones' => (int) ($qRow['impressions'] ?? 0),
+                'posicion' => round((float) ($qRow['position'] ?? 0), 1),
+            ];
+        }
+
+        $fallingPages = $pages;
+        usort($fallingPages, static fn ($a, $b) => ((int) ($a['deltaClicks'] ?? 0)) <=> ((int) ($b['deltaClicks'] ?? 0)));
+        $drops = [];
+        foreach ($fallingPages as $p) {
+            if (!is_array($p) || (int) ($p['deltaClicks'] ?? 0) >= 0) {
+                continue;
+            }
+            $drops[] = [
+                'path' => (string) ($p['path'] ?? '/'),
+                'clics_28d' => (int) ($p['clicks'] ?? 0),
+                'clics_previos' => (int) ($p['prevClicks'] ?? 0),
+                'delta_clics' => (int) ($p['deltaClicks'] ?? 0),
+                'posicion' => round((float) ($p['position'] ?? 0), 1),
+            ];
+            if (count($drops) >= 5) {
+                break;
+            }
+        }
+
+        $crawlAlerts = [];
+        foreach ($pages as $p) {
+            if (!is_array($p)) {
+                continue;
+            }
+            $tone = (string) ($p['indexTone'] ?? '');
+            $redir = (int) ($p['redirectCount'] ?? 0);
+            $xRob = strtolower((string) ($p['xRobots'] ?? ''));
+            if (($tone !== '' && $tone !== 'indexed') || $redir > 0 || str_contains($xRob, 'noindex')) {
+                $crawlAlerts[] = [
+                    'path' => (string) ($p['path'] ?? '/'),
+                    'estado' => (string) (($p['indexLabel'] ?? '') ?: ($tone ?: 'alerta')),
+                    'motivo' => ersClip((string) (($p['indexReason'] ?? '') ?: ($redir > 0 ? "redirecciones={$redir}" : $xRob)), 120),
+                    'ultimo_rastreo' => (string) ($p['lastCrawl'] ?? ''),
+                ];
+            }
+            if (count($crawlAlerts) >= 6) {
+                break;
+            }
+        }
+
+        $cannibal = [];
+        foreach (array_slice($buckets['cannibal'] ?? [], 0, 3) as $cRow) {
+            if (!is_array($cRow)) {
+                continue;
+            }
+            $cUrls = [];
+            foreach (array_slice(is_array($cRow['pages'] ?? null) ? $cRow['pages'] : [], 0, 3) as $cp) {
+                $cUrls[] = dossierNormPath(is_array($cp) ? (string) ($cp['url'] ?? $cp['page'] ?? '') : (string) $cp);
+            }
+            $cannibal[] = [
+                'query' => (string) ($cRow['q'] ?? ''),
+                'urls' => $cUrls,
+            ];
+        }
+
+        $gscCtx = [
+            'estado' => 'conectado',
+            'periodo_28d' => [
+                'clics' => (int) ($search['clicks'] ?? 0),
+                'impresiones' => (int) ($search['impressions'] ?? 0),
+                'ctr_pct' => round(((float) ($search['ctr'] ?? 0)) * 100, 2),
+                'posicion_media' => round((float) ($search['position'] ?? 0), 1),
+                'variacion_vs_previo' => [
+                    'clics_delta' => (int) ($search['clicksDelta'] ?? 0),
+                    'impresiones_delta' => (int) ($search['impressionsDelta'] ?? 0),
+                    'ctr_delta_pp' => round(((float) ($search['ctrDelta'] ?? 0)) * 100, 2),
+                    'posicion_delta' => round((float) ($search['positionDelta'] ?? 0), 2),
+                ],
+            ],
+            'top_queries' => $topQueries,
+            'oportunidades_4_20_bajo_ctr' => $opp,
+            'canibalizacion' => $cannibal,
+            'paginas_caida_fuerte' => $drops,
+            'indexacion_rastreo' => [
+                'total_inventario' => (int) ($inv['total'] ?? count($pages)),
+                'fuera_de_indice' => (int) ($inv['notIndexed'] ?? 0),
+                'alertas_url' => $crawlAlerts,
+            ],
+        ];
+    } else {
+        $missing[] = 'gsc';
+    }
+
+    // 2. Google Analytics 4 (GA4)
+    $gaCtx = 'sin_datos';
+    $ga = is_array($dossier['ga'] ?? null) ? $dossier['ga'] : null;
+    if (!empty($sources['ga4']) && is_array($ga)) {
+        $sessions = (int) ($ga['totals']['sessions'] ?? 0);
+        $prevSessions = (int) ($ga['previous']['sessions'] ?? 0);
+        $orgSessions = (int) ($ga['organic']['sessions'] ?? 0);
+        $keyEvents = (int) ($ga['keyEvents'] ?? 0);
+        $contacts = (int) ($ga['contacts'] ?? 0);
+        $effectiveLeads = max($contacts, $keyEvents);
+        $gscClicks = (int) ($dossier['search']['clicks'] ?? 0);
+
+        $channels = [];
+        foreach (array_slice(is_array($ga['channels'] ?? null) ? $ga['channels'] : [], 0, 5) as $ch) {
+            if (!is_array($ch)) {
+                continue;
+            }
+            $channels[] = [
+                'canal' => (string) ($ch['name'] ?? ''),
+                'sesiones' => (int) ($ch['sessions'] ?? 0),
+                'eventos_clave' => (int) ($ch['keyEvents'] ?? 0),
+            ];
+        }
+
+        $leaks = [];
+        $rankedPages = is_array($dossier['pages'] ?? null) ? $dossier['pages'] : [];
+        usort($rankedPages, static fn ($a, $b) => ((int) ($b['ga']['sessions'] ?? 0) + (int) ($b['clicks'] ?? 0))
+            <=> ((int) ($a['ga']['sessions'] ?? 0) + (int) ($a['clicks'] ?? 0)));
+        foreach ($rankedPages as $p) {
+            if (!is_array($p)) {
+                continue;
+            }
+            $pSess = (int) ($p['ga']['sessions'] ?? 0);
+            $pClicks = (int) ($p['clicks'] ?? 0);
+            $pCts = is_array($p['ga']['contacts'] ?? null)
+                ? ((int) ($p['ga']['contacts']['whatsapp'] ?? 0) + (int) ($p['ga']['contacts']['llamada'] ?? 0) + (int) ($p['ga']['contacts']['formulario'] ?? 0) + (int) ($p['ga']['contacts']['email'] ?? 0))
+                : 0;
+            $pEv = (int) ($p['ga']['keyEvents'] ?? 0);
+            if (($pSess >= 8 || $pClicks >= 10) && max($pCts, $pEv) === 0) {
+                $leaks[] = [
+                    'path' => (string) ($p['path'] ?? '/'),
+                    'sesiones' => $pSess,
+                    'clics_gsc' => $pClicks,
+                    'contactos' => 0,
+                ];
+            }
+            if (count($leaks) >= 5) {
+                break;
+            }
+        }
+
+        $rateSess = $sessions > 0 ? round(($effectiveLeads / $sessions) * 100, 2) : 0.0;
+        $rateGsc = $gscClicks > 0 ? round(($effectiveLeads / $gscClicks) * 100, 2) : null;
+        $bd = is_array($ga['contactBreakdown'] ?? null) ? $ga['contactBreakdown'] : [];
+
+        $gaCtx = [
+            'estado' => 'conectado',
+            'sesiones_28d' => $sessions,
+            'sesiones_previas_28d' => $prevSessions,
+            'sesiones_organicas_28d' => $orgSessions,
+            'canales_principales' => $channels,
+            'eventos_clave_instrumentados' => !empty($sources['keyEvents']),
+            'conversiones_contacto' => [
+                'contactos_totales' => $contacts,
+                'eventos_clave_totales' => $keyEvents,
+                'whatsapp' => (int) ($bd['whatsapp'] ?? 0),
+                'llamadas' => (int) ($bd['llamada'] ?? 0),
+                'formularios' => (int) ($bd['formulario'] ?? 0),
+                'email' => (int) ($bd['email'] ?? 0),
+            ],
+            'cruce_trafico_vs_contacto' => [
+                'tasa_contacto_sobre_sesiones_pct' => $rateSess,
+                'tasa_contacto_sobre_clics_gsc_pct' => $rateGsc,
+                'landings_con_trafico_sin_contacto' => $leaks,
+            ],
+        ];
+    } else {
+        $missing[] = 'ga4';
+        $gaMsg = trim((string) ($dossier['gaMeta']['message'] ?? ''));
+        $missingNotes['ga4'] = $gaMsg !== '' ? $gaMsg : 'Propiedad GA4 pendiente de vincular en Host';
+    }
+
+    // 3. DataForSEO (SERP & Competencia)
+    $serpCtx = 'sin_datos';
+    $serpPacks = seoAuditSerpPacks($dossier);
+    if ($serpPacks !== []) {
+        $cuts = [];
+        foreach (array_slice($serpPacks, 0, 3) as $pack) {
+            $aio = is_array($pack['aiOverview'] ?? null) ? $pack['aiOverview'] : [];
+            $compRows = is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [];
+            $competitorsRaw = is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [];
+            $oursRow = null;
+            $rivalRows = [];
+            foreach ($compRows as $r) {
+                if (!is_array($r)) {
+                    continue;
+                }
+                if (($r['role'] ?? '') === 'ours' && $oursRow === null) {
+                    $oursRow = $r;
+                } elseif (($r['role'] ?? '') === 'rival' && count($rivalRows) < 3) {
+                    $rUrl = trim((string) ($r['url'] ?? ''));
+                    $rDom = $rUrl !== '' ? gscSanitizeHost($rUrl) : '';
+                    $rivalRows[] = [
+                        'dominio' => $rDom !== '' ? $rDom : 'rival-' . (int) ($r['rank'] ?? (count($rivalRows) + 1)),
+                        'posicion' => $r['rank'] ?? null,
+                        'onpage_score' => $r['onpage_score'] ?? null,
+                        'palabras' => $r['words'] ?? null,
+                        'title' => ersClip((string) ($r['title'] ?? ''), 100),
+                        'h1' => ersClip((string) ($r['h1'] ?? ''), 90),
+                        'schema' => array_slice(is_array($r['schema'] ?? null) ? $r['schema'] : [], 0, 5),
+                    ];
+                }
+            }
+            if ($rivalRows === [] && $competitorsRaw !== []) {
+                foreach (array_slice($competitorsRaw, 0, 3) as $rv) {
+                    if (!is_array($rv)) {
+                        continue;
+                    }
+                    $rUrl = trim((string) ($rv['url'] ?? ''));
+                    $rDom = $rUrl !== '' ? gscSanitizeHost($rUrl) : trim((string) ($rv['domain'] ?? ''));
+                    if ($rDom === '' || $rDom === $host) {
+                        continue;
+                    }
+                    $rivalRows[] = [
+                        'dominio' => $rDom,
+                        'posicion' => $rv['rank'] ?? null,
+                        'onpage_score' => null,
+                        'palabras' => null,
+                        'title' => ersClip((string) ($rv['title'] ?? ''), 100),
+                        'h1' => '',
+                        'schema' => [],
+                    ];
+                }
+            }
+            $paa = [];
+            foreach (array_slice(is_array($pack['peopleAlsoAsk'] ?? null) ? $pack['peopleAlsoAsk'] : [], 0, 6) as $q) {
+                $qt = trim(is_array($q) ? (string) ($q['question'] ?? $q['title'] ?? '') : (string) $q);
+                if ($qt !== '') {
+                    $paa[] = $qt;
+                }
+            }
+            $cuts[] = [
+                'keyword' => (string) ($pack['keyword'] ?? ''),
+                'ubicacion' => (string) (($pack['locationLabel'] ?? '') !== '' ? $pack['locationLabel'] : ($pack['locationName'] ?? 'Chile')),
+                'url_objetivo' => (string) ($pack['path'] ?? '/'),
+                'posicion_organica' => ($pack['position'] ?? null) !== null ? (int) $pack['position'] : 'fuera_top_10',
+                'local_pack_maps' => !empty($pack['localPack']),
+                'ai_overview' => [
+                    'presente' => !empty($aio['present']),
+                    'cita_al_sitio' => seoAuditSerpCited($dossier, $pack),
+                    'extracto' => ersClip((string) ($aio['excerpt'] ?? ''), 200),
+                ],
+                'people_also_ask' => $paa,
+                'onpage_propio' => [
+                    'score' => $pack['comparison']['own_score'] ?? ($oursRow['onpage_score'] ?? null),
+                    'top3_avg_score' => $pack['comparison']['top3_avg_score'] ?? null,
+                    'palabras' => $oursRow['words'] ?? null,
+                    'h1' => ersClip((string) ($oursRow['h1'] ?? ''), 90),
+                ],
+                'competidores_top3' => $rivalRows,
+            ];
+        }
+        $serpCtx = [
+            'estado' => 'conectado',
+            'cortes' => $cuts,
+        ];
+    } else {
+        $missing[] = 'dataforseo';
+        $missingNotes['dataforseo'] = 'Sin caché SERP de DataForSEO disponible para esta pasada';
+    }
+
+    // 4. Google Maps (Places / GBP)
+    $mapsCtx = 'sin_datos';
+    $gbp = is_array($dossier['gbp'] ?? null) ? $dossier['gbp'] : [];
+    if (!empty($gbp['ok'])) {
+        $rating = $gbp['rating'] ?? null;
+        $revCount = (int) ($gbp['userRatingCount'] ?? 0);
+        $revDelta = (int) ($gbp['reviewsDelta'] ?? 0);
+        $photos = (int) ($gbp['photosCount'] ?? 0);
+        $hasHours = !empty($gbp['regularOpeningHours']);
+        $activity = $revDelta > 0
+            ? "activa (+{$revDelta} reseñas recientes)"
+            : ($revCount >= 15 && (float) $rating >= 4.2 ? 'sólida sin nuevas reseñas 28d' : ($revCount < 10 ? 'baja tracción de reseñas' : 'estable'));
+        $siteNap = is_array($dossier['siteNap'] ?? null) ? $dossier['siteNap'] : [];
+
+        $mapsCtx = [
+            'estado' => 'conectado',
+            'nombre_ficha' => (string) ($gbp['displayName'] ?? ''),
+            'categoria' => (string) ($gbp['primaryTypeDisplayName'] ?? ''),
+            'calificacion_promedio' => $rating,
+            'cantidad_resenas' => $revCount,
+            'delta_resenas_28d' => $revDelta,
+            'fotos_ficha' => $photos,
+            'horarios_cargados' => $hasHours,
+            'senal_actividad_local' => $activity,
+            'direccion_oficial' => (string) ($gbp['formattedAddress'] ?? ''),
+            'telefono_oficial' => trim((string) (($gbp['internationalPhoneNumber'] ?? '') ?: ($gbp['nationalPhoneNumber'] ?? ''))),
+            'consistencia_en_web' => [
+                'schema_local_presente' => !empty($siteNap['hasLocalSchema']),
+                'link_maps_presente' => !empty($siteNap['hasMapsLink']),
+            ],
+        ];
+    } else {
+        $missing[] = 'google_maps';
+        $missingNotes['google_maps'] = !empty($gbp['linked'])
+            ? 'placeId vinculado pero sin caché fresca de Places'
+            : 'Sin placeId vinculado en Google Maps';
+    }
+
+    // 5. PageSpeed Insights (PSI)
+    $psiCtx = 'sin_datos';
+    $psiPages = is_array($dossier['psi']['pages'] ?? null) ? $dossier['psi']['pages'] : [];
+    if (!empty($sources['psi']) && $psiPages !== []) {
+        $homeUrl = 'https://' . $host . '/';
+        $homePsi = is_array($dossier['psi']['home'] ?? null) ? $dossier['psi']['home'] : ($psiPages[$homeUrl] ?? null);
+        $formatPsi = static function (string $u, array $r): array {
+            $desk = is_numeric($r['scoreDesktop'] ?? null)
+                ? (int) $r['scoreDesktop']
+                : (is_numeric($r['desktop']['score'] ?? null) ? (int) $r['desktop']['score'] : null);
+            return [
+                'path' => dossierNormPath($u),
+                'movil_score' => $r['score'] ?? null,
+                'desktop_score' => $desk,
+                'seo_score' => $r['seo'] ?? null,
+                'lcp' => (string) ($r['lcp'] ?? ''),
+                'cls' => (string) ($r['cls'] ?? ''),
+                'inp' => (string) ($r['inp'] ?? ''),
+                'crux_field' => (string) ($r['field'] ?? ''),
+            ];
+        };
+        $internalPsi = [];
+        foreach ($psiPages as $u => $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            if (dossierNormPath((string) $u) === '/') {
+                if (!is_array($homePsi)) {
+                    $homePsi = $r;
+                }
+                continue;
+            }
+            $internalPsi[] = $formatPsi((string) $u, $r);
+            if (count($internalPsi) >= 6) {
+                break;
+            }
+        }
+        $psiCtx = [
+            'estado' => 'conectado',
+            'home' => is_array($homePsi) ? $formatPsi($homeUrl, $homePsi) : 'sin_datos',
+            'urls_internas_auditadas' => $internalPsi,
+        ];
+    } else {
+        $missing[] = 'pagespeed';
+        $missingNotes['pagespeed'] = 'Sin mediciones de PageSpeed en caché';
+    }
+
+    $geo = is_array($dossier['geo'] ?? null) ? $dossier['geo'] : [];
+    return [
+        'sitio' => $host,
+        'cliente' => (string) ($dossier['client']['name'] ?? $host),
+        'fuentes_sin_datos' => $missing,
+        'detalle_fuentes_sin_datos' => $missingNotes,
+        'gsc' => $gscCtx,
+        'ga4' => $gaCtx,
+        'dataforseo' => $serpCtx,
+        'google_maps' => $mapsCtx,
+        'pagespeed' => $psiCtx,
+        'geo_archivos' => [
+            'robots_txt_ok' => !empty($geo['robots']['ok']),
+            'bots_ia_bloqueados' => array_values(array_slice(is_array($geo['robots']['blocked'] ?? null) ? $geo['robots']['blocked'] : [], 0, 6)),
+            'llms_txt_ok' => !empty($geo['llms']['ok']),
+            'llms_tiene_servicios' => !empty($geo['llms']['hasServices']),
+            'llms_tiene_cobertura' => !empty($geo['llms']['hasCoverage']),
+            'llms_tiene_contacto' => !empty($geo['llms']['hasContact']),
+        ],
+    ];
+}
+
+/**
+ * Prompt Cursor: especificación técnica de producción lista para ejecutar en Cursor Agent.
  */
 function seoAuditAssembleCursorPrompt(
     string $host,
@@ -2047,72 +2725,93 @@ function seoAuditAssembleCursorPrompt(
     bool $codeChanged
 ): string {
     $parts = [];
-    $parts[] = "Sos un agente de Cursor trabajando en el sitio {$host}. Ejecutá solo este sprint. No inventes archivos, URLs, keywords ni NAP.";
+    $parts[] = "# Plan Maestro de Implementación SEO + GEO + CRO — {$host}\n"
+        . "Actuá como Arquitecto Frontend/Backend Senior ejecutando este sprint sobre `{$host}`.\n\n"
+        . "## Stack Técnico Obligatorio\n"
+        . "- **HTML5 semántico estricto:** un único `<h1>` por URL, jerarquía ordenada `<h2>` → `<h3>` sin saltos, marcado limpio.\n"
+        . "- **CSS3 nativo mobile-first** y **Vanilla JavaScript modular** (cero dependencias externas, cero peso innecesario).\n"
+        . "- **PHP puro** cuando el proyecto use vistas o endpoints en servidor.\n"
+        . "- **PROHIBIDO:** sugerir o instalar plugins de WordPress (Yoast, RankMath, Elementor, WP Rocket), React, Vue, Tailwind por CDN o librerías pesadas.\n"
+        . "- **Integridad de datos:** NO inventes archivos fuera del alcance pedido, NO inventes métricas, reseñas ni datos NAP que no estén en el bloque oficial.";
+
     $diag = trim((string) ($insights['diagnostico_ejecutivo'] ?? $insights['resumenSimple'] ?? ''));
     if ($diag !== '') {
-        $parts[] = "## Diagnóstico\n" . $diag;
+        $parts[] = "## Diagnóstico Ejecutivo (Cruce de Fuentes)\n" . $diag;
     }
 
     $acciones = is_array($insights['top_acciones'] ?? null) ? $insights['top_acciones'] : [];
     if ($acciones !== []) {
-        $parts[] = '## Acciones (orden de impacto)';
+        $parts[] = '## Acciones Priorizadas por Impacto en Negocio';
         foreach ($acciones as $i => $accion) {
             if (!is_array($accion)) {
                 continue;
             }
             $n = $i + 1;
-            $parts[] = $n . '. [' . (string) ($accion['id'] ?? '') . '] '
-                . (string) ($accion['titulo'] ?? '')
-                . ' · ' . (string) ($accion['categoria'] ?? '')
-                . ' · impacto ' . (string) ($accion['impacto'] ?? '')
-                . "\n   Evidencia: " . (string) ($accion['evidencia'] ?? '')
-                . "\n   Acción: " . (string) ($accion['accion'] ?? '');
+            $layerLabel = (string) ($accion['layerLabel'] ?? seoAuditLayerLabel((string) ($accion['layer'] ?? '')));
+            $fuentesLabel = (string) ($accion['fuentesLabel'] ?? implode(' + ', is_array($accion['fuentes'] ?? null) ? $accion['fuentes'] : []));
+            $fileLine = trim((string) ($accion['archivo'] ?? ''));
+            $urlLine = trim((string) ($accion['url'] ?? ''));
+            $spec = trim((string) ($accion['cursor_spec'] ?? ''));
+            $block = "### {$n}. " . (string) ($accion['titulo'] ?? '')
+                . "\n- **Capa:** {$layerLabel}"
+                . ($fuentesLabel !== '' ? " · **APIs:** {$fuentesLabel}" : '')
+                . ' · **Impacto:** ' . strtoupper((string) ($accion['impacto'] ?? 'alto'))
+                . ($fileLine !== '' ? "\n- **Archivo objetivo:** `{$fileLine}`" : '')
+                . ($urlLine !== '' ? "\n- **URL objetivo:** {$urlLine}" : '')
+                . "\n- **Evidencia medida:** " . (string) ($accion['evidencia'] ?? '')
+                . "\n- **Objetivo:** " . (string) ($accion['accion'] ?? '');
+            if ($spec !== '') {
+                $block .= "\n- **Especificación técnica para Cursor:** " . $spec;
+            }
+            $parts[] = $block;
         }
     }
 
     $cursor = is_array($insights['cambios_cursor'] ?? null) ? $insights['cambios_cursor'] : [];
     if ($cursor !== []) {
-        $parts[] = '## Cambios de código';
+        $parts[] = '## Mapa Exacto de Archivos a Crear o Modificar';
         foreach ($cursor as $i => $row) {
             if (!is_array($row)) {
                 continue;
             }
-            $line = ($i + 1) . '. ' . (string) ($row['archivo'] ?? '') . ' — ' . (string) ($row['cambio'] ?? '');
+            $line = ($i + 1) . '. `' . (string) ($row['archivo'] ?? '') . '` — ' . (string) ($row['cambio'] ?? '');
             if (($row['url'] ?? '') !== '') {
-                $line .= "\n   URL: " . $row['url'];
+                $line .= "\n   URL asociada: " . $row['url'];
             }
             $parts[] = $line;
         }
     }
 
-    $parts[] = '## Page SEO Cards (datos medidos)';
+    $parts[] = '## Page SEO Cards (Estado Actual Medido — Respetar PROTEGER)';
     $parts[] = dossierPageCardsBlock($cards);
 
-    $parts[] = '## NAP oficial Google Business Profile';
+    $parts[] = '## NAP Oficial Google Business Profile';
     $parts[] = seoAuditGbpBlock($dossier);
 
-    $parts[] = '## People Also Ask (texto real del SERP)';
+    $parts[] = '## People Also Ask (Preguntas Reales del SERP)';
     $parts[] = seoAuditPaaBlock($dossier);
 
-    $parts[] = '## Brecha contra el Top 3';
+    $parts[] = '## Brecha Competitiva vs Top 3 (DataForSEO)';
     $parts[] = seoAuditGapBlock($dossier);
 
-    $parts[] = '## Hallazgos de este sprint (lista cerrada)';
-    $parts[] = findingsSprintBlock($findings);
+    if ($findings !== []) {
+        $parts[] = '## Hallazgos Técnicos Base del Sprint';
+        $parts[] = findingsSprintBlock($findings);
+    }
 
     if ($codeChanged && $delta !== '') {
-        $parts[] = "## Código ya avanzado (no reimplementar)\n" . $delta;
+        $parts[] = "## Código Ya Avanzado en Repo (No Reimplementar)\n" . $delta;
     }
 
     if (empty($dossier['sources']['keyEvents'])) {
         $parts[] = trim(seoAuditMeasurementNote());
     }
 
-    $parts[] = "## Reglas finales\n"
-        . "- Conservá las queries de PROTEGER en cada Card al reescribir title/H1/meta.\n"
-        . "- No inventes archivos, URLs, keywords ni NAP. Si un dato no está arriba, no lo uses.\n"
-        . "- Las preguntas People Also Ask se responden con un párrafo inicial y Schema FAQ o Service.\n"
-        . "- Criterios de aceptación: qué debe verse en la URL, en Search Console y en el JSON-LD.";
+    $parts[] = "## Criterios Verificables de Éxito\n"
+        . "- Todas las queries marcadas como `PROTEGER` siguen presentes en `<title>`, `<h1>` o copy principal.\n"
+        . "- Un único `<h1>` por documento y jerarquía `<h2>`/`<h3>` válida sin saltos.\n"
+        . "- Grafo JSON-LD válido y libre de errores de sintaxis (`Organization` / `LocalBusiness` / `Service` / `FAQPage` conectados con `@id`, usando exclusivamente datos reales).\n"
+        . "- Cero regresiones de CLS/LCP en móvil (imágenes con `width`/`height`, CTAs above-the-fold visibles sin scroll en 390px y eventos GA4 disparando correctamente).";
 
     return ersClip(trim(implode("\n\n", array_filter($parts, static fn ($p) => trim((string) $p) !== ''))), 28000);
 }
@@ -2248,7 +2947,7 @@ function seoAuditRepoExcerpt(array $repo, array $findings, array $cards = []): s
     return implode("\n\n", $chunks);
 }
 
-/** Commit, HTML y Search Console iguales al plan guardado: no gastar otra redacción. */
+/** Commit, HTML y Dossier iguales al plan guardado: no gastar otra redacción. */
 function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
 {
     $cacheFile = seoAuditCursorFile($dataDir, $host);
@@ -2257,6 +2956,7 @@ function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
         ($cached['host'] ?? '') !== $host
         || !is_array($cached['insights'] ?? null)
         || ($cached['version'] ?? '') !== SEO_AUDIT_VERSION
+        || ($cached['narrative'] ?? '') === 'fallback'
     ) {
         return null;
     }
@@ -2270,6 +2970,8 @@ function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
     $gscAt = (int) ($gsc['fetchedAt'] ?? 0);
     $kwAt = (int) ($kw['fetchedAt'] ?? 0);
     $serpStamp = seoAuditSerpStamp($dataDir, $host);
+    $dossier = dossierRead($dataDir, $host);
+    $fingerprint = seoAuditFingerprint($dossier, $serpStamp);
     $same = $commitSha !== ''
         && $commitSha === (string) ($cached['commitSha'] ?? '')
         && $domStamp > 0
@@ -2277,6 +2979,7 @@ function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
         && $gscAt > 0
         && $gscAt === (int) ($cached['gscFetchedAt'] ?? 0)
         && $kwAt === (int) ($cached['kwFetchedAt'] ?? -1)
+        && $fingerprint === (string) ($cached['fingerprint'] ?? '')
         && (string) ($cached['dossierVersion'] ?? '') === DOSSIER_VERSION
         && (string) ($cached['serpStamp'] ?? '') === $serpStamp
         && (string) ($cached['planSchema'] ?? '') === SEO_AUDIT_PLAN_SCHEMA;
@@ -2290,7 +2993,7 @@ function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
     $cached['codeUnchanged'] = true;
     $cached['codeChanged'] = false;
     $cached['codeNote'] = 'El código en GitHub sigue en el commit ' . $short
-        . ' y el HTML leído no cambió. Si ya aplicaste el plan en Cursor, hacé push a la rama por defecto y volvé a generar: el siguiente plan sale de ese código.';
+        . ' y el dossier no cambió. Si ya aplicaste el plan en Cursor, hacé push a la rama por defecto y volvé a generar: el siguiente plan sale de ese código.';
     if (is_array($cached['insights']['cambios'] ?? null)) {
         $cached['insights']['cambios'] = seoAuditAnnotateCambios($cached['insights']['cambios'], $dataDir, $host);
     }
@@ -2408,82 +3111,123 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false): 
     $search = $dossier['search'] ?? [];
     $pageCards = dossierBuildPageCards($dossier, $findings, $kw, 12);
     $paths = seoAuditRelevantPaths($repo, $sprint, $pageCards);
+    $unifiedContext = seoAuditUnifiedContext($dossier);
+    $unifiedJson = json_encode($unifiedContext, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+    $repoExcerpt = ersClip(seoAuditRepoExcerpt($repo, $sprint, $pageCards), 14000);
+
     $parts = [
-        'Sitio: ' . $host,
-        'Clics 28d: ' . (int) ($search['clicks'] ?? 0) . ' (delta ' . (int) ($search['clicksDelta'] ?? 0) . ')',
-        'Impresiones: ' . (int) ($search['impressions'] ?? 0),
-        'Posición media: ' . round((float) ($search['position'] ?? 0), 1),
-        'Contactos (key events): ' . (int) ($dossier['ga']['contacts'] ?? 0)
-            . (!empty($dossier['sources']['keyEvents']) ? '' : ' — sin eventos clave'),
-        'HTML: ' . (int) ($domProgress['done'] ?? 0) . '/' . (int) ($domProgress['total'] ?? 0),
-        'Repo: ' . $repoLabel,
-        'PSI home: ' . (string) ($dossier['psi']['home']['score'] ?? '—'),
+        '## 1. CONTEXTO UNIFICADO DE LAS 5 FUENTES (JSON REAL)',
+        $unifiedJson,
         '',
-        '## SPRINT (5 a 8 causas ya decantadas: no agregues otras)',
+        '## 2. SPRINT DE HALLAZGOS DETECTADOS EN DOM / GSC',
         findingsSprintBlock($sprint),
         '',
-        '## PUENTE DATAFORSEO',
-        seoAuditSerpBrief($dossier),
-        '',
-        '## BUCKETS DE KEYWORDS (deterministas, incluye canibalización)',
-        gscKeywordsBucketsBrief($kw),
-        '',
-        '## NAP OFICIAL',
-        seoAuditGbpBlock($dossier),
-        '',
-        '## RUTAS RELEVANTES',
-        $paths === [] ? 'Sin repo. Los cambios de código quedan vacíos.' : implode("\n", array_map(static fn ($p) => '- ' . $p, $paths)),
-        '',
-        '## PAGE SEO CARDS (máximo 12, primero las que tienen SERP)',
+        '## 3. PAGE SEO CARDS (ESTADO ACTUAL POR URL — RESPETAR QUERIES PROTEGER)',
         dossierPageCardsBlock($pageCards),
         '',
-        '## DIFF DEL REPO',
+        '## 4. NAP OFICIAL Y CONSISTENCIA GOOGLE BUSINESS PROFILE',
+        seoAuditGbpBlock($dossier),
+        '',
+        '## 5. HISTORIAL DE CICLOS Y CAMBIOS YA APLICADOS (NO REPETIR)',
+        seoAuditAppliedBlock($dataDir, $host),
+        '',
+        seoAuditCycleBlock($dataDir, $host, $dossier),
+        '',
+        '## 6. REPOSITORIO Y RUTAS CONOCIDAS (' . $repoLabel . ')',
+        $paths === []
+            ? 'Sin repo GitHub vinculado: proponé rutas estándar limpias del sitio (ej. index.html, sitemap.xml, llms.txt, landings por servicio/comuna en HTML5/CSS3/JS nativo o PHP puro).'
+            : implode("\n", array_map(static fn ($p) => '- ' . $p, $paths)),
+        '',
+        '## 7. DIFF DEL REPO',
         $delta,
     ];
+    if ($repoExcerpt !== '') {
+        $parts[] = '';
+        $parts[] = '## 8. EXTRACTOS REALES DE CÓDIGO DEL REPO';
+        $parts[] = $repoExcerpt;
+    }
 
     $system = <<<TXT
-Sos un tech lead SEO. El sprint ya está decantado: no descubras otros problemas y no inventes métricas, queries, URLs, teléfonos, direcciones ni archivos.
-El NAP oficial es el de Google Business Profile. Las Page SEO Cards son el title/H1 actual: al proponer un cambio, conservá las queries de PROTEGER.
-Si el diff dice que el commit ya avanzó, no pidas reimplementar ese archivo.
-Respondés en español neutro-chileno, directo.
+Sos el Director de Crecimiento SEO Técnico + GEO/AEO + CRO de Mono Studio OS.
+Tu misión es cruzar TODAS las fuentes reales del JSON unificado (`gsc`, `ga4`, `dataforseo`, `google_maps`, `pagespeed`, más `Page SEO Cards` y `HTML/Repo`) para entregar un Plan de Mejoras competitivo, accionable y de máximo retorno comercial.
 
-Salida JSON con exactamente estas 3 claves:
-- diagnostico_ejecutivo: máximo 3 líneas. Por qué el sitio no está primero hoy en Google y en respuestas de IA. Cada línea cita un dato del brief.
-- top_acciones: máximo 5, ordenadas por impacto real. id = id exacto de un hallazgo del sprint. titulo corto. categoria: conversion | seo | geo | tecnico. impacto: alto | medio. evidencia: una línea con el dato. accion: el cambio concreto. Si el brief trae preguntas People Also Ask, al menos una acción dice cómo convertirlas en un párrafo answer-first más Schema FAQ o Service.
-- cambios_cursor: ediciones sobre archivos que aparecen en RUTAS o en las cards. archivo = ruta exacta. cambio = qué editar. url = una URL del brief, o vacío.
+### SÍNTESIS CRUZADA OBLIGATORIA EN 3 CAPAS
+Razoná conectando las 5 fuentes y clasificá cada acción en su capa exacta (`layer`):
+
+1. **Capa 1 — Base Técnica y Rastreo (`layer: "tecnica"`, respaldada por `GSC` + `PageSpeed` + `HTML`):**
+   - Priorizá únicamente correcciones con impacto real en negocio: páginas fuera de índice o bloqueadas, errores de rastreo/canonical, Core Web Vitals móviles críticos (LCP, CLS, INP), enlazado interno hacia páginas comerciales huérfanas, archivo `llms.txt` completo (servicios, cobertura geográfica, contacto real) y grafo Schema JSON-LD interconectado con `@id` (`Organization` / `LocalBusiness` / `Service` / `FAQPage` / `WebSite`).
+2. **Capa 2 — Ventaja Competitiva y GEO/AEO (`layer: "competitiva"`, respaldada por `DataForSEO` + `GSC`):**
+   - Compará el sitio contra los 3 competidores que hoy lideran la SERP y el AI Overview.
+   - Si el sitio tiene queries en posiciones 4–20, CTR bajo o está ausente del AI Overview / Local Pack, proponé evolución real de producto y contenido que supere al #1: bloques semánticos *answer-first* (respuesta directa de 40–60 palabras bajo `<h2>`), tablas comparativas HTML reales (`<table>`), `FAQPage` respondiendo las preguntas textuales de *People Also Ask*, nuevas landings transaccionales por comuna/servicio con demanda real, o herramientas interactivas ligeras en **Vanilla JS** (cotizadores rápidos, calculadoras de referencia, selectores de servicio) sin dependencias externas.
+3. **Capa 3 — Conversión y Prueba Social (`layer: "comercial"`, respaldada por `GA4` + `Maps`):**
+   - Cruzá sesiones y clics orgánicos contra conversiones de contacto reales (`whatsapp`, `llamadas`, `formularios`).
+   - Si hay tráfico en landings comerciales pero pocos o cero contactos, proponé mejoras concretas de CRO: rediseño del Hero *above-the-fold* (propuesta de valor diferencial + CTA de WhatsApp y llamada visibles sin scroll en móvil), integración de prueba social verificable usando la calificación promedio y cantidad de reseñas reales de Google Maps (SOLO si `google_maps` está conectado), e instrumentación de eventos GA4 (`click_whatsapp`, `phone_click`, `generate_lead`) si `eventos_clave_instrumentados` es `false`.
+
+### REGLAS CRÍTICAS DE INTEGRIDAD Y STACK
+- **Fuentes `"sin_datos"`:** Si una API figura como `"sin_datos"` (ej. `ga4`, `google_maps`, `dataforseo` o `pagespeed`), PROHIBIDO inventar cifras, rankings, puntajes, reseñas o NAP. Trabajá a fondo con las fuentes conectadas sin colapsar el plan y, si corresponde, sugerí vincular las fuentes faltantes como máximo UNA sola vez de forma concisa.
+- **Anti-regresión SEO:** Al editar títulos, H1 o copy de URLs existentes, conservá siempre los términos de `PROTEGER` de su Page SEO Card. No pidas reimplementar cambios ya marcados en el historial o en el diff del repo.
+- **Stack técnico obligatorio para Cursor:** Todo `cursor_spec` y `cambios_cursor` DEBE especificarse exclusivamente en **HTML5 semántico (un solo `<h1>`, jerarquía `<h2>`→`<h3>` ordenada), CSS3 nativo mobile-first, Vanilla JavaScript modular y PHP puro**. PROHIBIDO sugerir plugins de WordPress (Yoast, RankMath, Elementor, WP Rocket), React, Next.js, Tailwind CDN o librerías pesadas.
+
+### FORMATO DE SALIDA JSON ESTRICTO
+- `diagnostico_ejecutivo`: Máximo 3 a 4 líneas claras, directas y sin jerga innecesaria (separadas por salto de línea `\n`). Debe concluir qué está pasando al cruzar tráfico + competencia + contactos con cifras reales y cuál es la jugada #1 de mayor retorno esta semana.
+- `top_acciones`: Entre **5 y 7 acciones** de alto valor por ciclo, ordenadas estrictamente por impacto en negocio (evitá micro-errores repetitivos). En cada acción:
+  - `id`: ID exacto del hallazgo del sprint si resuelve uno, o un slug descriptivo corto (ej. `cro-hero-whatsapp`, `geo-comparativa-serp`, `landing-comuna`).
+  - `titulo`: Título ejecutivo claro y directo.
+  - `layer`: `"tecnica"` | `"competitiva"` | `"comercial"`.
+  - `fuentes`: Array con las APIs reales que respaldan esta acción (`"GSC"`, `"GA4"`, `"DataForSEO"`, `"Maps"`, `"PageSpeed"`, `"HTML"`).
+  - `categoria`: `"conversion"` | `"seo"` | `"geo"` | `"tecnico"`.
+  - `impacto`: `"alto"` | `"medio"`.
+  - `archivo`: Archivo exacto a modificar o crear (ej. `index.html`, `llms.txt`, `sitemap.xml`, `servicios-providencia.html`).
+  - `url`: URL o ruta objetivo del sitio.
+  - `evidencia`: 1–2 oraciones con los datos cruzados exactos que justifican el cambio.
+  - `accion`: Qué se va a construir o corregir y por qué mueve ingresos/tráfico.
+  - `cursor_spec`: Instrucción técnica lista para pegar en Cursor Agent: archivos exactos, estructura HTML5 (`<h1>`–`<h3>`), clases/estilos CSS3 o lógica Vanilla JS/PHP, propiedades exactas de Schema JSON-LD con `@id` y criterio verificable de éxito.
+- `cambios_cursor`: Lista consolidada de archivos exactos a crear o modificar (`archivo`, `cambio` técnico detallado, `url`).
 TXT;
 
     $payload = [
         'systemInstruction' => ['parts' => [['text' => $system]]],
         'contents' => [['role' => 'user', 'parts' => [['text' => implode("\n", $parts)]]]],
         'generationConfig' => array_merge([
-            'temperature' => 0.3,
-            'maxOutputTokens' => 12288,
+            'temperature' => 0.25,
+            'maxOutputTokens' => 14336,
             'responseMimeType' => 'application/json',
             'responseSchema' => seoAuditCursorSchema(),
         ], ersGeminiThinkingConfig($cfg)),
     ];
 
-    $budget = SEO_AUDIT_AI_TIMEOUT + 25;
+    $budget = SEO_AUDIT_AI_TIMEOUT + 30;
     @set_time_limit($budget);
-    $res = ersGeminiHttp(ersGeminiUrl($cfg), $payload, SEO_AUDIT_AI_TIMEOUT);
-    $text = '';
-    foreach ($res['candidates'][0]['content']['parts'] ?? [] as $part) {
-        if (empty($part['thought']) && isset($part['text']) && is_string($part['text'])) {
-            $text .= $part['text'];
-        }
-    }
-    $text = trim((string) preg_replace('#^```(?:json)?|```$#m', '', $text));
-    $raw = json_decode($text, true);
+    $raw = null;
     $narrative = 'gemini';
-    if (!is_array($raw) || !isset($raw['diagnostico_ejecutivo'], $raw['top_acciones'], $raw['cambios_cursor'])) {
-        $raw = seoAuditFallbackPlan($sprint);
+    try {
+        $res = ersGeminiHttp(ersGeminiUrl($cfg), $payload, SEO_AUDIT_AI_TIMEOUT);
+        $text = '';
+        foreach ($res['candidates'][0]['content']['parts'] ?? [] as $part) {
+            if (empty($part['thought']) && isset($part['text']) && is_string($part['text'])) {
+                $text .= $part['text'];
+            }
+        }
+        $text = trim((string) preg_replace('#^```(?:json)?\s*|\s*```$#m', '', trim($text)));
+        $decoded = json_decode($text, true);
+        if (is_array($decoded) && isset($decoded['diagnostico_ejecutivo'], $decoded['top_acciones']) && is_array($decoded['top_acciones'])) {
+            if (!isset($decoded['cambios_cursor']) || !is_array($decoded['cambios_cursor'])) {
+                $decoded['cambios_cursor'] = [];
+            }
+            $raw = $decoded;
+        }
+    } catch (Throwable) {
+        $raw = null;
+    }
+
+    if (!is_array($raw)) {
+        $raw = seoAuditFallbackPlan($sprint, $dossier);
         $narrative = 'fallback';
     }
 
     $plan = seoAuditSanitizePlan($raw, $sprint, $host, $urls, $repo['paths'] ?? []);
-    if ($plan['top_acciones'] === []) {
-        $plan = seoAuditSanitizePlan(seoAuditFallbackPlan($sprint), $sprint, $host, $urls, $repo['paths'] ?? []);
+    if ($plan['top_acciones'] === [] && $sprint !== []) {
+        $plan = seoAuditSanitizePlan(seoAuditFallbackPlan($sprint, $dossier), $sprint, $host, $urls, $repo['paths'] ?? []);
         $narrative = 'fallback';
     }
     $insights = $plan;
@@ -2635,9 +3379,13 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
             if (!is_array($row)) {
                 continue;
             }
+            $rowUrl = trim((string) ($row['url'] ?? ''));
+            $rowDomain = $rowUrl !== '' ? gscSanitizeHost($rowUrl) : trim((string) ($row['domain'] ?? ''));
             $rows[] = [
                 'role' => (string) ($row['role'] ?? ''),
                 'rank' => $row['rank'] ?? null,
+                'domain' => $rowDomain,
+                'url' => $rowUrl,
                 'title' => ersClip((string) ($row['title'] ?? ''), 120),
                 'h1' => ersClip((string) ($row['h1'] ?? ''), 80),
                 'words' => $row['words'] ?? null,
@@ -2689,7 +3437,10 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
             'keyEvents' => (int) ($page['ga']['keyEvents'] ?? 0),
             'contacts' => (int) ($contacts['whatsapp'] ?? 0) + (int) ($contacts['llamada'] ?? 0) + (int) ($contacts['formulario'] ?? 0) + (int) ($contacts['email'] ?? 0),
             'psiScore' => $page['psiScore'] ?? null,
+            'psiDesktop' => $page['psiDesktop'] ?? null,
             'psiLcp' => (string) ($page['psiLcp'] ?? ''),
+            'psiCls' => (string) ($page['psiCls'] ?? ''),
+            'psiInp' => (string) ($page['psiInp'] ?? ''),
         ];
     }
     usort($pages, static fn ($a, $b) => ($b['clicks'] <=> $a['clicks']) ?: ($b['impressions'] <=> $a['impressions']));

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261125a" />
-  <link rel="stylesheet" href="shell.css?v=20261129c" />
+  <link rel="stylesheet" href="shell.css?v=20261130b" />
 </head>
 <body>
 
@@ -315,30 +315,30 @@
             <textarea class="cursor-audit__prompt is-collapsed" id="cursorAuditPrompt" readonly rows="8" spellcheck="false" hidden></textarea>
             <ul class="prompt-files" id="cursorFiles"></ul>
           </div>
-          <details class="impact-check" id="radiografiaFold">
-            <summary>Verificar impacto 7d (post-cambios)</summary>
-            <section class="radio-bar radiografia" id="radiografiaPanel" hidden aria-labelledby="radiografiaTitle">
-              <button class="radio-bar__toggle" id="radiografiaToggle" type="button" aria-expanded="false">
-                <span class="radio-bar__lamp" id="radiografiaLamp" aria-hidden="true"></span>
-                <span>
-                  <strong id="radiografiaTitle">Verificar impacto 7d (post-cambios)</strong>
-                  <small id="radiografiaMeta"></small>
-                </span>
-              </button>
-              <div class="radio-bar__actions">
-                <button class="btn btn--ghost" id="btnRadiografiaCopy" type="button" disabled>Copiar</button>
-                <button class="btn btn--neon" id="btnRadiografiaGenerate" type="button">Generar radiografía</button>
-              </div>
-              <div class="radiografia__body" id="radiografiaBody" hidden>
-                <div class="radiografia__live" id="radiografiaLive"></div>
-                <div class="radiografia__table-wrap" id="radiografiaTableWrap"></div>
-                <div class="radiografia__chips" id="radiografiaChips"></div>
-                <pre class="radiografia__md" id="radiografiaMarkdown"></pre>
-              </div>
-              <p class="signal-empty" id="radiografiaEmpty">Todavía no hay radiografía de 7 días.</p>
-            </section>
-          </details>
         </div>
+        <details class="impact-check" id="radiografiaFold" hidden>
+          <summary>Verificar impacto 7d (post-cambios)</summary>
+          <section class="radio-bar radiografia" id="radiografiaPanel" hidden aria-labelledby="radiografiaTitle">
+            <button class="radio-bar__toggle" id="radiografiaToggle" type="button" aria-expanded="false">
+              <span class="radio-bar__lamp" id="radiografiaLamp" aria-hidden="true"></span>
+              <span>
+                <strong id="radiografiaTitle">Radiografía 7 días</strong>
+                <small id="radiografiaMeta"></small>
+              </span>
+            </button>
+            <div class="radio-bar__actions">
+              <button class="btn btn--ghost" id="btnRadiografiaCopy" type="button" disabled>Copiar</button>
+              <button class="btn btn--neon" id="btnRadiografiaGenerate" type="button">Generar radiografía</button>
+            </div>
+            <div class="radiografia__body" id="radiografiaBody" hidden>
+              <div class="radiografia__live" id="radiografiaLive"></div>
+              <div class="radiografia__table-wrap" id="radiografiaTableWrap"></div>
+              <div class="radiografia__chips" id="radiografiaChips"></div>
+              <pre class="radiografia__md" id="radiografiaMarkdown"></pre>
+            </div>
+            <p class="signal-empty" id="radiografiaEmpty">Todavía no hay radiografía de 7 días.</p>
+          </section>
+        </details>
       </section>
 
       <div class="seo-evidence" id="seoEvidence">
@@ -791,7 +791,7 @@
   </div>
   <div class="chat-backdrop" id="chatBackdrop" hidden></div>
 
-  <script src="app.js?v=20261129c"></script>
+  <script src="app.js?v=20261130b"></script>
   <script src="shell.js?v=20261125b"></script>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

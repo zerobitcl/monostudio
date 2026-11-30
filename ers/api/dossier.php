@@ -1864,17 +1864,8 @@ function dossierPsiScore(array $categories, string $id): ?int
     return is_numeric($score) ? (int) round(((float) $score) * 100) : null;
 }
 
-function dossierPsiPage(string $apiKey, string $url): ?array
+function dossierPsiParse(array $data): array
 {
-    $endpoint = 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url='
-        . rawurlencode($url)
-        . '&strategy=mobile&category=performance&category=seo&category=accessibility&category=best-practices&key='
-        . rawurlencode($apiKey);
-    $res = gscHttp('GET', $endpoint, null, [], 20);
-    if (!$res['ok'] || !is_array($res['data'])) {
-        return null;
-    }
-    $data = $res['data'];
     $audits = is_array($data['lighthouseResult']['audits'] ?? null) ? $data['lighthouseResult']['audits'] : [];
     $categories = is_array($data['lighthouseResult']['categories'] ?? null) ? $data['lighthouseResult']['categories'] : [];
     $field = strtoupper((string) ($data['loadingExperience']['overall_category'] ?? ''));
@@ -1882,8 +1873,6 @@ function dossierPsiPage(string $apiKey, string $url): ?array
         $field = '';
     }
     return [
-        'at' => time(),
-        'version' => DOSSIER_VERSION,
         'score' => dossierPsiScore($categories, 'performance'),
         'seo' => dossierPsiScore($categories, 'seo'),
         'accessibility' => dossierPsiScore($categories, 'accessibility'),
@@ -1892,6 +1881,94 @@ function dossierPsiPage(string $apiKey, string $url): ?array
         'cls' => (string) ($audits['cumulative-layout-shift']['displayValue'] ?? ''),
         'inp' => (string) ($audits['interaction-to-next-paint']['displayValue'] ?? ''),
         'field' => $field,
+    ];
+}
+
+function dossierPsiPage(string $apiKey, string $url): ?array
+{
+    $buildEndpoint = static fn (string $strategy): string =>
+        'https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url='
+        . rawurlencode($url)
+        . '&strategy=' . $strategy
+        . '&category=performance&category=seo&category=accessibility&category=best-practices&key='
+        . rawurlencode($apiKey);
+
+    $mobileData = null;
+    $desktopData = null;
+
+    // Dispara mobile y desktop en paralelo para no duplicar latencia de red.
+    if (function_exists('curl_multi_init') && function_exists('curl_init')) {
+        $mh = curl_multi_init();
+        $handles = [];
+        foreach (['mobile', 'desktop'] as $strategy) {
+            $ch = curl_init($buildEndpoint($strategy));
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 20,
+                CURLOPT_CONNECTTIMEOUT => 8,
+            ]);
+            curl_multi_add_handle($mh, $ch);
+            $handles[$strategy] = $ch;
+        }
+        $running = null;
+        do {
+            $status = curl_multi_exec($mh, $running);
+            if ($running) {
+                curl_multi_select($mh, 0.25);
+            }
+        } while ($running && $status === CURLM_OK);
+
+        foreach ($handles as $strategy => $ch) {
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $raw = curl_multi_getcontent($ch);
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+            if ($code >= 200 && $code < 300 && is_string($raw) && $raw !== '') {
+                $decoded = json_decode($raw, true);
+                if (is_array($decoded)) {
+                    if ($strategy === 'mobile') {
+                        $mobileData = $decoded;
+                    } else {
+                        $desktopData = $decoded;
+                    }
+                }
+            }
+        }
+        curl_multi_close($mh);
+    } else {
+        $resMob = gscHttp('GET', $buildEndpoint('mobile'), null, [], 20);
+        if ($resMob['ok'] && is_array($resMob['data'])) {
+            $mobileData = $resMob['data'];
+        }
+        $resDesk = gscHttp('GET', $buildEndpoint('desktop'), null, [], 16);
+        if ($resDesk['ok'] && is_array($resDesk['data'])) {
+            $desktopData = $resDesk['data'];
+        }
+    }
+
+    if (!is_array($mobileData) && !is_array($desktopData)) {
+        return null;
+    }
+
+    $mob = is_array($mobileData) ? dossierPsiParse($mobileData) : [
+        'score' => null, 'seo' => null, 'accessibility' => null, 'bestPractices' => null,
+        'lcp' => '', 'cls' => '', 'inp' => '', 'field' => '',
+    ];
+    $desk = is_array($desktopData) ? dossierPsiParse($desktopData) : null;
+
+    return [
+        'at' => time(),
+        'version' => DOSSIER_VERSION,
+        'score' => $mob['score'],
+        'scoreDesktop' => is_array($desk) ? $desk['score'] : null,
+        'seo' => $mob['seo'],
+        'accessibility' => $mob['accessibility'],
+        'bestPractices' => $mob['bestPractices'],
+        'lcp' => $mob['lcp'],
+        'cls' => $mob['cls'],
+        'inp' => $mob['inp'],
+        'field' => $mob['field'] !== '' ? $mob['field'] : (is_array($desk) ? $desk['field'] : ''),
+        'desktop' => $desk,
     ];
 }
 
@@ -2222,7 +2299,17 @@ function dossierBuildPageCards(array $dossier, array $findings = [], array $kw =
         $url = (string) ($page['url'] ?? '');
         if ($url !== '' && is_array($psiPages[$url] ?? null)) {
             $psi = $psiPages[$url];
+        } else {
+            foreach ($psiPages as $psiUrl => $candidate) {
+                if (is_array($candidate) && dossierNormPath((string) $psiUrl) === $path) {
+                    $psi = $candidate;
+                    break;
+                }
+            }
         }
+        $psiDesktop = is_array($psi)
+            ? ($psi['scoreDesktop'] ?? ($psi['desktop']['score'] ?? null))
+            : ($page['psiDesktop'] ?? null);
         $cards[] = [
             'path' => $path,
             'url' => $url,
@@ -2265,7 +2352,11 @@ function dossierBuildPageCards(array $dossier, array $findings = [], array $kw =
             'effectiveUrl' => (string) ($domRow['effectiveUrl'] ?? ''),
             'canonical' => (string) ($domRow['canonical'] ?? ''),
             'xRobots' => (string) ($domRow['xRobots'] ?? ''),
-            'psiScore' => $psi['score'] ?? null,
+            'psiScore' => $psi['score'] ?? ($page['psiScore'] ?? null),
+            'psiDesktop' => is_numeric($psiDesktop) ? (int) $psiDesktop : null,
+            'psiLcp' => (string) ($psi['lcp'] ?? ($page['psiLcp'] ?? '')),
+            'psiCls' => (string) ($psi['cls'] ?? ($page['psiCls'] ?? '')),
+            'psiInp' => (string) ($psi['inp'] ?? ($page['psiInp'] ?? '')),
             'targetFile' => (string) ($findingFiles[$path] ?? ''),
         ];
     }
@@ -2331,6 +2422,13 @@ function dossierPageCardsBlock(array $cards): string
             . ' · CTA tel/wa/form=' . (!empty($c['hasTel']) ? 'tel ' : '')
             . (!empty($c['hasWhatsapp']) ? 'wa ' : '')
             . (!empty($c['hasForm']) ? 'form' : '—')
+            . ((($c['psiScore'] ?? null) !== null || ($c['psiDesktop'] ?? null) !== null)
+                ? "\nPSI móvil=" . (($c['psiScore'] ?? null) !== null ? (string) $c['psiScore'] : '—')
+                    . ' · desktop=' . (($c['psiDesktop'] ?? null) !== null ? (string) $c['psiDesktop'] : '—')
+                    . ((($c['psiLcp'] ?? '') !== '') ? ' · LCP=' . $c['psiLcp'] : '')
+                    . ((($c['psiCls'] ?? '') !== '') ? ' · CLS=' . $c['psiCls'] : '')
+                    . ((($c['psiInp'] ?? '') !== '') ? ' · INP=' . $c['psiInp'] : '')
+                : '')
             . ((($c['targetFile'] ?? '') !== '') ? "\narchivo: " . $c['targetFile'] : '');
     }
     $lines[] = "\nREGLA ANTI-REGRESIÓN: al reescribir title/H1/meta de una Card, conservá las queries de PROTEGER; sumá CAPTURAR sin sustituir las que ya traen clics.";
@@ -2911,8 +3009,16 @@ function dossierPack(string $dataDir, string $host): array
                 ],
             ],
             'psiScore' => is_array($psiRow) ? ($psiRow['score'] ?? null) : null,
+            'psiDesktop' => is_array($psiRow)
+                ? (is_numeric($psiRow['scoreDesktop'] ?? null)
+                    ? (int) $psiRow['scoreDesktop']
+                    : (is_numeric($psiRow['desktop']['score'] ?? null) ? (int) $psiRow['desktop']['score'] : null))
+                : null,
+            'psiSeo' => is_array($psiRow) ? ($psiRow['seo'] ?? null) : null,
             'psiField' => is_array($psiRow) ? (string) ($psiRow['field'] ?? '') : '',
             'psiLcp' => is_array($psiRow) ? (string) ($psiRow['lcp'] ?? '') : '',
+            'psiCls' => is_array($psiRow) ? (string) ($psiRow['cls'] ?? '') : '',
+            'psiInp' => is_array($psiRow) ? (string) ($psiRow['inp'] ?? '') : '',
             'serp' => $serpByPath[$path] ?? null,
         ];
     }
@@ -3002,6 +3108,7 @@ function dossierStamps(string $dataDir, string $host): array
     $windows = dossierWindows($gsc);
     return [
         'v' => DOSSIER_VERSION,
+        'packRev' => 2,
         'gsc' => (int) ($gsc['fullFetchedAt'] ?? $gsc['fetchedAt'] ?? 0),
         'gscRadar' => (int) ($gsc['radarRefreshedAt'] ?? 0),
         'kw' => (int) ($kw['fetchedAt'] ?? 0),
