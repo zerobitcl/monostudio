@@ -1467,6 +1467,10 @@ class AppController {
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
+      if (this.apiInspectorOpen) {
+        this.closeApiInspector();
+        return;
+      }
       this.closeSeoReport();
       this.closeChat();
       this.closeClientProfile();
@@ -1647,7 +1651,16 @@ class AppController {
     this.dom.cursorAuditChanges?.addEventListener("click", (e) => this.handleCambioClick(e));
     document.getElementById("sourceBar")?.addEventListener("click", (e) => {
       const chip = e.target.closest("[data-source]");
-      if (chip) this.focusSource(chip.dataset.source);
+      if (!chip) return;
+      e.preventDefault();
+      this.openApiInspector(chip.dataset.source);
+    });
+    document.getElementById("btnApiInspectorClose")?.addEventListener("click", () => this.closeApiInspector());
+    document.getElementById("apiInspectorBackdrop")?.addEventListener("click", () => this.closeApiInspector());
+    document.getElementById("radiografiaFold")?.addEventListener("toggle", () => {
+      const fold = document.getElementById("radiografiaFold");
+      this.radioOpen = Boolean(fold?.open);
+      this.renderRadiografia();
     });
     this.dom.btnRadiografiaGenerate?.addEventListener("click", () => this.generateRadiografia());
     this.dom.btnRadiografiaCopy?.addEventListener("click", () => this.copyRadiografia());
@@ -4961,11 +4974,14 @@ class AppController {
     const panel = this.dom.radiografiaPanel;
     if (!panel) return;
     const seo = host ? SeoStore.get(host) : null;
+    const fold = document.getElementById("radiografiaFold");
     if (!host || !seo?.totals) {
       panel.hidden = true;
+      if (fold) fold.hidden = true;
       return;
     }
     panel.hidden = false;
+    if (fold) fold.hidden = false;
     panel.classList.toggle("is-busy", this.radiografiaBusy);
 
     const status = this.auditData.get(host);
@@ -5236,39 +5252,7 @@ class AppController {
           if (this.seoHost === host) this.paintSourceBar();
         });
     }
-    const status = this.auditData.get(host);
-    const coverage = status?.coverage || status?.audit?.coverage?.sources || {};
-    const freshness = status?.freshness || {};
-    const gbp = this.gbpData.get(host)?.gbp || this.gbpData.get(host);
-    const gaState = freshness.ga4?.state || "";
-    const psiState = freshness.psi?.state || "";
-    const serp = status?.board?.serp;
-    const flags = {
-      gsc: { on: true, state: "Conectado" },
-      ga4: {
-        on: Boolean(coverage.ga4) || (gaState && gaState !== "missing"),
-        state: Boolean(coverage.ga4) || (gaState && gaState !== "missing") ? "Conectado" : "Sin conectar",
-      },
-      maps: {
-        on: Boolean(gbp?.linked || gbp?.ok || gbp?.placeId || coverage.gbp),
-        state: Boolean(gbp?.linked || gbp?.ok || gbp?.placeId || coverage.gbp) ? "Vinculado" : "Sin vincular",
-      },
-      serp: {
-        on: Array.isArray(serp) && serp.length > 0,
-        state: Array.isArray(serp) && serp.length > 0 ? "Con competencia" : "Pendiente",
-      },
-      psi: {
-        on: Boolean(coverage.psi) || (psiState && psiState !== "missing"),
-        state: Boolean(coverage.psi) || (psiState && psiState !== "missing") ? "Con score" : "Sin score",
-      },
-      gemini: {
-        on: this.geminiConfigured !== false,
-        state: this.geminiConfigured === false ? "Sin clave" : "Activo",
-      },
-      pdf: this.toolFlags
-        ? { on: Boolean(this.toolFlags.pdf), state: this.toolFlags.pdf ? "Activo" : "Sin clave" }
-        : { on: false, state: "Revisando" },
-    };
+    const flags = this.sourceFlags(host);
     bar.querySelectorAll("[data-source]").forEach((chip) => {
       const flag = flags[chip.dataset.source];
       if (!flag) return;
@@ -5279,45 +5263,349 @@ class AppController {
     });
   }
 
+  sourceFlags(host) {
+    const status = host ? this.auditData.get(host) : null;
+    const coverage = status?.coverage || status?.audit?.coverage?.sources || {};
+    const freshness = status?.freshness || {};
+    const gbp = this.gbpData.get(host)?.gbp || this.gbpData.get(host);
+    const gaState = freshness.ga4?.state || "";
+    const psiState = freshness.psi?.state || "";
+    const serp = status?.board?.serp;
+    const gaOn = Boolean(coverage.ga4) || (gaState && gaState !== "missing");
+    const mapsOn = Boolean(gbp?.linked || gbp?.ok || gbp?.placeId || coverage.gbp);
+    const psiOn = Boolean(coverage.psi) || (psiState && psiState !== "missing");
+    const serpOn = Array.isArray(serp) && serp.length > 0;
+    return {
+      gsc: { on: true, state: "Conectado" },
+      ga4: { on: gaOn, state: gaOn ? "Conectado" : "Sin datos" },
+      maps: { on: mapsOn, state: mapsOn ? "Conectado" : "Sin datos" },
+      serp: { on: serpOn, state: serpOn ? "Conectado" : "Pendiente" },
+      psi: { on: psiOn, state: psiOn ? "Conectado" : "Sin datos" },
+      gemini: { on: this.geminiConfigured !== false, state: this.geminiConfigured === false ? "Sin datos" : "Conectado" },
+      pdf: this.toolFlags
+        ? { on: Boolean(this.toolFlags.pdf), state: this.toolFlags.pdf ? "Conectado" : "Sin datos" }
+        : { on: false, state: "Pendiente" },
+    };
+  }
+
   focusSource(source) {
-    const go = (sel) => document.querySelector(sel)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    if (source === "gsc") {
-      go("#seoKpis");
+    this.openApiInspector(source);
+  }
+
+  openApiInspector(source) {
+    const drawer = document.getElementById("apiInspectorDrawer");
+    const backdrop = document.getElementById("apiInspectorBackdrop");
+    if (!drawer || !backdrop) return;
+    const scroller = document.querySelector(".canvas__scroll");
+    this._inspectorScroll = scroller ? scroller.scrollTop : 0;
+    this.apiInspectorOpen = true;
+    backdrop.hidden = false;
+    drawer.hidden = false;
+    drawer.setAttribute("aria-hidden", "false");
+    this.paintApiInspector(source);
+    document.getElementById("btnApiInspectorClose")?.focus();
+  }
+
+  closeApiInspector() {
+    const drawer = document.getElementById("apiInspectorDrawer");
+    const backdrop = document.getElementById("apiInspectorBackdrop");
+    if (drawer) {
+      drawer.hidden = true;
+      drawer.setAttribute("aria-hidden", "true");
+    }
+    if (backdrop) backdrop.hidden = true;
+    this.apiInspectorOpen = false;
+    const scroller = document.querySelector(".canvas__scroll");
+    if (scroller && Number.isFinite(this._inspectorScroll)) scroller.scrollTop = this._inspectorScroll;
+  }
+
+  paintApiInspector(source) {
+    const host = this.seoHost;
+    const names = {
+      gsc: "Search Console",
+      ga4: "Google Analytics 4",
+      maps: "Google Maps",
+      serp: "DataForSEO",
+      psi: "PageSpeed",
+      gemini: "Gemini AI",
+      pdf: "API2PDF",
+    };
+    const title = document.getElementById("apiInspectorTitle");
+    const stateEl = document.getElementById("apiInspectorState");
+    const body = document.getElementById("apiInspectorBody");
+    const logo = document.getElementById("apiInspectorLogo");
+    if (title) title.textContent = names[source] || "Fuente";
+    const flag = this.sourceFlags(host)[source] || { on: false, state: "Sin datos" };
+    if (stateEl) {
+      stateEl.textContent = flag.state;
+      stateEl.className = `api-inspector__state${flag.on ? " is-on" : " is-off"}`;
+    }
+    if (logo) {
+      logo.replaceChildren();
+      const svg = document.querySelector(`#sourceBar [data-source="${source}"] svg`);
+      if (svg) logo.appendChild(svg.cloneNode(true));
+    }
+    if (!body) return;
+    body.replaceChildren();
+    const paint = {
+      gsc: () => this.#inspectGsc(body, host),
+      ga4: () => this.#inspectGa4(body, host),
+      serp: () => this.#inspectSerp(body, host),
+      maps: () => this.#inspectMaps(body, host),
+      psi: () => this.#inspectPsi(body, host),
+      gemini: () => this.#inspectGemini(body, host),
+      pdf: () => this.#inspectPdf(body),
+    }[source];
+    if (paint) paint();
+  }
+
+  #inspectNote(parent, text) {
+    const p = document.createElement("p");
+    p.className = "api-inspector__note";
+    p.textContent = text;
+    parent.appendChild(p);
+  }
+
+  #inspectFacts(parent, rows) {
+    const grid = document.createElement("div");
+    grid.className = "api-inspector__facts";
+    rows.forEach(([label, value]) => {
+      const item = document.createElement("div");
+      const span = document.createElement("span");
+      span.textContent = label;
+      const strong = document.createElement("strong");
+      strong.textContent = value == null || value === "" ? "—" : String(value);
+      item.append(span, strong);
+      grid.appendChild(item);
+    });
+    parent.appendChild(grid);
+  }
+
+  #inspectTable(parent, heads, rows) {
+    const table = document.createElement("table");
+    table.className = "api-inspector__table";
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    heads.forEach((head) => {
+      const th = document.createElement("th");
+      th.textContent = head;
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    const tbody = document.createElement("tbody");
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      row.forEach((cell) => {
+        const td = document.createElement("td");
+        td.textContent = cell == null || cell === "" ? "—" : String(cell);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.append(thead, tbody);
+    parent.appendChild(table);
+  }
+
+  #inspectGsc(body, host) {
+    const data = host ? SeoStore.get(host) : null;
+    const period = data ? GscModule.periodOf(data, this.seoPeriod || "28d") : null;
+    const totals = period?.totals || data?.totals || {};
+    if (!data?.totals) {
+      this.#inspectNote(body, "Sin datos vinculados en este periodo.");
       return;
     }
-    if (source === "ga4") {
-      const on = document.querySelector('[data-source="ga4"]')?.classList.contains("is-on");
-      if (on) go("#seoKpis");
-      else {
-        this.switchSeoTab("config");
-        go("#gscGa4Property");
-        this.dom.gscGa4Property?.focus();
+    this.#inspectFacts(body, [
+      ["Clics", GscModule.fmt(totals.clicks || 0)],
+      ["Impresiones", GscModule.fmt(totals.impressions || 0)],
+      ["CTR", GscModule.pct(totals.ctr || 0)],
+      ["Posición media", GscModule.fmt(Number(totals.position || 0).toFixed(1))],
+    ]);
+    const seen = new Set();
+    const queries = [];
+    const pushQuery = (text) => {
+      const q = String(text || "").trim();
+      if (!q || seen.has(q.toLowerCase())) return;
+      seen.add(q.toLowerCase());
+      queries.push(q);
+    };
+    (this.kwData.get(host)?.buckets?.top || []).forEach((row) => pushQuery(row?.q || row?.query));
+    (data.pages || []).forEach((page) => {
+      (page.queries || []).forEach((item) => pushQuery(typeof item === "string" ? item : item?.query || item?.q));
+    });
+    if (queries.length) {
+      this.#inspectNote(body, "Búsquedas que más traen tráfico");
+      const list = document.createElement("ul");
+      list.className = "api-inspector__list";
+      queries.slice(0, 6).forEach((q) => {
+        const li = document.createElement("li");
+        li.textContent = q;
+        list.appendChild(li);
+      });
+      body.appendChild(list);
+    }
+    const alerts = (data.pages || []).filter((page) => page?.indexStatus?.tone && page.indexStatus.tone !== "indexed").slice(0, 5);
+    const notIndexed = Number(data.inventory?.notIndexed || 0);
+    if (notIndexed || alerts.length) {
+      this.#inspectNote(body, notIndexed ? `${notIndexed} páginas fuera del índice` : "Alertas de indexación");
+      if (alerts.length) {
+        this.#inspectTable(body, ["Página", "Estado"], alerts.map((page) => [
+          GscModule.pagePath(page.url),
+          page.indexStatus.label || page.indexStatus.reason || page.indexStatus.tone,
+        ]));
       }
+    }
+  }
+
+  #inspectGa4(body, host) {
+    const status = host ? this.auditData.get(host) : null;
+    const gaState = status?.freshness?.ga4?.state || "";
+    const pages = status?.board?.pages || [];
+    const linked = Boolean(status?.coverage?.ga4) || (gaState && gaState !== "missing");
+    if (!linked) {
+      this.#inspectNote(body, "Falta vincular la propiedad de Google Analytics 4 en Host. Sin esa propiedad no hay sesiones ni contactos.");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn--neon btn--sm";
+      btn.textContent = "Vincular Analytics";
+      btn.addEventListener("click", () => {
+        this.closeApiInspector();
+        this.switchSeoTab("config");
+        document.getElementById("gscGa4Property")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        this.dom.gscGa4Property?.focus();
+      });
+      body.appendChild(btn);
       return;
     }
-    if (source === "maps") {
-      this.switchSeoTab("config");
-      go("#gbpPanel");
+    const sessions = pages.reduce((sum, page) => sum + Number(page.sessions || 0), 0);
+    const events = pages.reduce((sum, page) => sum + Number(page.keyEvents || 0), 0);
+    const contacts = pages.reduce((sum, page) => sum + Number(page.contacts || 0), 0);
+    this.#inspectFacts(body, [
+      ["Sesiones", GscModule.fmt(sessions)],
+      ["Eventos clave", GscModule.fmt(events)],
+      ["Contactos", GscModule.fmt(contacts)],
+    ]);
+    this.#inspectNote(body, "Contactos reúne WhatsApp, llamadas, formularios y correo medidos en el sitio.");
+    const ranked = pages.filter((page) => Number(page.sessions) > 0).slice(0, 6);
+    if (ranked.length) {
+      this.#inspectTable(body, ["Página", "Sesiones", "Contactos"], ranked.map((page) => [
+        page.path || "/",
+        GscModule.fmt(page.sessions || 0),
+        GscModule.fmt(page.contacts || 0),
+      ]));
+    } else {
+      this.#inspectNote(body, "La propiedad está vinculada, pero este periodo no trae sesiones por página.");
+    }
+  }
+
+  #inspectSerp(body, host) {
+    const packs = this.auditData.get(host)?.board?.serp || [];
+    if (!packs.length) {
+      this.#inspectNote(body, "Pendiente. La competencia se guarda al actualizar el plan o el informe: Search Console elige la keyword y DataForSEO deja el corte en caché.");
       return;
     }
-    if (source === "serp") {
-      this.switchSeoTab("serp");
-      go("#serpBoard");
+    const pack = packs.find((row) => row?.position) || packs[0];
+    const aio = pack.aiOverview || {};
+    this.#inspectFacts(body, [
+      ["Keyword", pack.keyword || "—"],
+      ["Posición orgánica", pack.position ? `#${pack.position}` : "Fuera del top 10"],
+      ["Local Pack", pack.localPack ? "Sí" : "No"],
+      ["AI Overview", !aio.present ? "No" : aio.cited ? "Sí, cita el sitio" : "Sí, sin citar el sitio"],
+    ]);
+    const rows = Array.isArray(pack.rows) ? pack.rows : [];
+    if (!rows.length) {
+      this.#inspectNote(body, "Hay keyword medida, sin tabla de competidores en este corte.");
       return;
     }
-    if (source === "psi") {
-      this.switchSeoTab("pages");
-      go("#pageCards");
+    this.#inspectTable(body, ["Dominio", "Posición", "Título"], rows.map((row) => [
+      row.role === "ours" ? host : (row.domain || "Competidor"),
+      row.rank ?? "—",
+      row.title || row.h1 || "—",
+    ]));
+  }
+
+  #inspectMaps(body, host) {
+    const pack = this.gbpData.get(host);
+    const gbp = pack?.gbp || pack;
+    const linked = Boolean(gbp?.linked || gbp?.ok || gbp?.placeId);
+    if (!linked || !gbp?.ok) {
+      this.#inspectNote(body, "Sin ficha vinculada. El placeId se asigna desde Host, buscando el negocio en Google Maps.");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn--neon btn--sm";
+      btn.textContent = "Vincular ficha";
+      btn.addEventListener("click", () => {
+        this.closeApiInspector();
+        this.switchSeoTab("config");
+        document.getElementById("gbpPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      body.appendChild(btn);
       return;
     }
-    if (source === "gemini") {
-      go("#cursorAuditPanel");
+    this.#inspectFacts(body, [
+      ["Ficha", gbp.displayName || "—"],
+      ["Calificación", gbp.rating != null ? String(gbp.rating) : "—"],
+      ["Reseñas", GscModule.fmt(gbp.userRatingCount || 0)],
+      ["placeId", gbp.placeId || "Vinculado"],
+    ]);
+  }
+
+  #inspectPsi(body, host) {
+    const pages = (this.auditData.get(host)?.board?.pages || []).filter((page) => page?.psiScore != null);
+    if (!pages.length) {
+      this.#inspectNote(body, "Sin datos de PageSpeed en este periodo.");
       return;
     }
-    if (source === "pdf") {
-      if (this.toolFlags?.pdf === false) this.showToast("Falta la clave de API2PDF en el servidor");
-      go(".report-actions");
+    const ordered = [...pages].sort((a, b) => (a.path === "/" ? -1 : 0) - (b.path === "/" ? -1 : 0));
+    this.#inspectTable(body, ["URL", "Móvil", "Escritorio", "Estado"], ordered.map((page) => {
+      const score = Number(page.psiScore);
+      const state = score >= 90 ? "Rápida" : score < 50 ? "Lenta" : "Media";
+      return [page.path || "/", String(score), page.psiDesktop != null ? String(page.psiDesktop) : "Sin medición", state];
+    }));
+  }
+
+  #inspectGemini(body, host) {
+    const audit = this.auditData.get(host)?.audit;
+    if (!audit) {
+      this.#inspectNote(body, "Todavía no hay diagnóstico de este sitio. Se genera al actualizar el plan.");
+      return;
     }
+    const when = audit.generatedAt ? SeoAuditModule.fmtStampShort(audit.generatedAt) : "Sin fecha";
+    const mode = audit.narrative === "fallback" ? "Respaldo" : "Análisis completo";
+    this.#inspectFacts(body, [
+      ["Último diagnóstico", when || "Sin fecha"],
+      ["Estado", mode],
+    ]);
+    const summary = audit.insights?.diagnostico_ejecutivo || audit.insights?.resumenSimple || "";
+    this.#inspectNote(body, summary || "El plan no trae un resumen ejecutivo todavía.");
+  }
+
+  #inspectPdf(body) {
+    const ready = this.toolFlags?.pdf === true;
+    this.#inspectNote(body, ready
+      ? "La exportación PDF está activa. El informe se arma y API2PDF lo convierte."
+      : this.toolFlags?.pdf === false
+        ? "Falta la clave de API2PDF en el servidor. Los informes se pueden abrir igual en pantalla."
+        : "Comprobando si la exportación PDF está disponible.");
+    const actions = document.createElement("div");
+    actions.className = "api-inspector__actions";
+    const studio = document.createElement("button");
+    studio.type = "button";
+    studio.className = "btn btn--ghost btn--sm";
+    studio.textContent = "Informe Estudio (ERS)";
+    studio.addEventListener("click", () => {
+      this.closeApiInspector();
+      this.dom.btnStudioReport?.click();
+    });
+    const client = document.createElement("button");
+    client.type = "button";
+    client.className = "btn btn--neon btn--sm";
+    client.textContent = "Informe Cliente";
+    client.addEventListener("click", () => {
+      this.closeApiInspector();
+      this.dom.btnClientReport?.click();
+    });
+    actions.append(studio, client);
+    body.appendChild(actions);
   }
 
   renderSeoRadar() {
@@ -5398,6 +5686,7 @@ class AppController {
       this.dom.kwPanel.hidden = true;
       if (this.dom.motorPanel) this.dom.motorPanel.hidden = true;
       if (this.dom.radiografiaPanel) this.dom.radiografiaPanel.hidden = true;
+      document.getElementById("radiografiaFold")?.setAttribute("hidden", "");
       if (this.dom.seoEvidence) this.dom.seoEvidence.hidden = true;
       return;
     } else if (data?.error) {
@@ -7835,6 +8124,35 @@ class AppController {
     container.appendChild(fragment);
   }
 
+  portfolioStatus(client) {
+    if (client.inDevelopment) return { key: "dev", pill: "En desarrollo", reason: "" };
+    const days = BillingModule.daysUntil(client.nextBillingDate);
+    const host = GscModule.hostOf(client.siteUrl);
+    const data = host ? SeoStore.get(host) : null;
+    const period = data ? GscModule.periodOf(data, "28d") : null;
+    const clicks = Number(period?.totals?.clicks ?? data?.totals?.clicks ?? 0);
+    const delta = Number(period?.delta?.clicks ?? data?.totalsDelta?.clicks ?? 0);
+    const prev = Math.max(0, clicks - delta);
+    const notIndexed = Number(data?.inventory?.notIndexed || 0);
+    const signals = host ? this.visibleSignals(host) : [];
+    const critical = signals.filter((signal) => Number(signal.severity) >= 3).length;
+    const warning = signals.some((signal) => Number(signal.severity) >= 2);
+    const graveDrop = prev >= 8 && delta < 0 && Math.abs(delta) / prev >= 0.3;
+    if (days < 0) return { key: "critical", pill: "Incidente", reason: "Pago vencido" };
+    if (notIndexed > 0) return { key: "critical", pill: "Incidente", reason: "Fuera de índice" };
+    if (graveDrop) return { key: "critical", pill: "Incidente", reason: "Caída clics" };
+    if (critical > 0) return { key: "critical", pill: "Incidente", reason: "Alerta crítica" };
+    const audit = host ? this.auditData.get(host) : null;
+    const gbp = host ? (this.gbpData.get(host)?.gbp || this.gbpData.get(host)) : null;
+    const gaMissing = audit?.freshness?.ga4?.state === "missing";
+    const mapsMissing = Boolean(audit) && !(gbp?.linked || gbp?.ok || gbp?.placeId || audit.coverage?.gbp);
+    if (days <= 7) return { key: "warning", pill: "Atención", reason: days === 0 ? "Cobra hoy" : "Cobro pronto" };
+    if (gaMissing) return { key: "warning", pill: "Atención", reason: "Falta Analytics" };
+    if (mapsMissing) return { key: "warning", pill: "Atención", reason: "Falta Maps" };
+    if (warning || (delta < 0 && prev > 0)) return { key: "warning", pill: "Atención", reason: delta < 0 ? "Bajan clics" : "Alerta media" };
+    return { key: "healthy", pill: "Al día", reason: delta > 0 ? "Tráfico alza" : "" };
+  }
+
   renderList() {
     const grid = this.dom.swarmGrid;
     grid.innerHTML = "";
@@ -7876,9 +8194,26 @@ class AppController {
       const dateEl = document.createElement("span");
       dateEl.className = "timeline-row__date";
       dateEl.textContent = BillingModule.formatShort(client.nextBillingDate);
+      const status = this.portfolioStatus(client);
+      row.classList.add(`row-status--${status.key}`);
       const nameEl = document.createElement("strong");
       nameEl.className = "timeline-row__name";
-      nameEl.textContent = client.name;
+      const titleLine = document.createElement("span");
+      titleLine.className = "timeline-row__titleline";
+      const titleText = document.createElement("span");
+      titleText.className = "timeline-row__title";
+      titleText.textContent = client.name;
+      const pill = document.createElement("span");
+      pill.className = `row-pill row-pill--${status.key}`;
+      pill.textContent = status.pill;
+      titleLine.append(titleText, pill);
+      nameEl.appendChild(titleLine);
+      if (status.reason) {
+        const reason = document.createElement("span");
+        reason.className = "row-reason";
+        reason.textContent = status.reason;
+        nameEl.appendChild(reason);
+      }
       const hostName = GscModule.hostOf(client.siteUrl);
       if (hostName) {
         const domain = document.createElement("span");
