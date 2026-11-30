@@ -1775,12 +1775,595 @@ a.module-nav__btn {
   gap: 8px;
 }
 
+/* =====================================================================
+   ELEVATION, MOTION & INTERACTIVE SVG CHARTS (Mono Studio OS)
+   ===================================================================== */
+
+@keyframes ms-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ms-draw-line {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ms-area-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ms-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes ms-bar-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes ms-gauge-fill {
+  from {
+    stroke-dashoffset: var(--arc-c, 176);
+  }
+  to {
+    stroke-dashoffset: var(--arc-off, 0);
+  }
+}
+
+@keyframes ms-live-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(21, 128, 61, 0.34);
+  }
+  55% {
+    box-shadow: 0 0 0 5px rgba(21, 128, 61, 0);
+  }
+}
+
+@keyframes ms-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes ms-toast-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ---------- Profundidad SaaS en tarjetas y botones ---------- */
+.canvas .stat,
+.canvas .seo-kpi,
+.canvas .seo-board__card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 36, 29, 0.05),
+    0 6px 18px rgba(15, 36, 29, 0.035);
+}
+
+.canvas .stat:hover,
+.canvas .seo-kpi:hover,
+.canvas .seo-board__card:hover {
+  transform: translateY(-2px);
+  border-color: #C7D8CE;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 4px 10px rgba(15, 36, 29, 0.06),
+    0 14px 28px rgba(15, 36, 29, 0.06);
+}
+
+.btn {
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn--neon:hover:not(:disabled) {
+  box-shadow: 0 6px 16px rgba(21, 128, 61, 0.24);
+}
+
+/* ---------- Pulso vivo en chips de APIs conectadas ---------- */
+.source-chip {
+  position: relative;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.source-chip:hover {
+  transform: translateY(-1.5px);
+  border-color: #B7D3C2;
+  box-shadow: 0 6px 16px rgba(15, 36, 29, 0.07);
+}
+
+.source-chip:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.source-chip.is-on::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #15803D;
+  animation: ms-live-pulse 2.6s ease-out infinite;
+}
+
+/* ---------- Drawers fluidos con slide + backdrop blur ---------- */
+#apiInspectorBackdrop,
+.drawer-backdrop,
+.chat-backdrop {
+  opacity: 0;
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition: opacity 0.22s ease, backdrop-filter 0.22s ease;
+}
+
+#apiInspectorBackdrop.is-open,
+.drawer-backdrop.is-open,
+.chat-backdrop.is-open {
+  opacity: 1;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+#apiInspectorDrawer,
+.client-drawer,
+.chat-drawer {
+  transform: translateX(100%);
+  opacity: 0.92;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+  will-change: transform;
+}
+
+#apiInspectorDrawer.is-open,
+.client-drawer.is-open,
+.chat-drawer.is-open {
+  transform: translateX(0);
+  opacity: 1;
+}
+
+/* Evita que styles.css vuelva a disparar su animación vieja sobre client-drawer */
+.client-drawer:not([hidden]) {
+  animation: none;
+}
+
+.toast.is-toast-in {
+  animation: ms-toast-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ---------- Stagger sutil en listas y paneles ---------- */
+.canvas .seo-board__card,
+.canvas #cursorAuditChanges > .kw-action {
+  animation: ms-rise-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.canvas .seo-board__card:nth-child(2),
+.canvas #cursorAuditChanges > .kw-action:nth-child(2) { animation-delay: 28ms; }
+.canvas .seo-board__card:nth-child(3),
+.canvas #cursorAuditChanges > .kw-action:nth-child(3) { animation-delay: 56ms; }
+.canvas .seo-board__card:nth-child(4),
+.canvas #cursorAuditChanges > .kw-action:nth-child(4) { animation-delay: 84ms; }
+.canvas .seo-board__card:nth-child(5),
+.canvas #cursorAuditChanges > .kw-action:nth-child(5) { animation-delay: 112ms; }
+.canvas .seo-board__card:nth-child(6),
+.canvas #cursorAuditChanges > .kw-action:nth-child(6) { animation-delay: 140ms; }
+.canvas .seo-board__card:nth-child(7),
+.canvas #cursorAuditChanges > .kw-action:nth-child(7) { animation-delay: 168ms; }
+
+.canvas .timeline-row {
+  animation: ms-rise-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.canvas .timeline-row:hover {
+  transform: translateY(-1px);
+  border-color: #CBD7CF;
+}
+
+.canvas .seo-evidence__pane.is-active {
+  animation: ms-rise-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Barra de progreso del plan con shimmer activo */
+.canvas .cursor-audit__bar span {
+  background: linear-gradient(90deg, #15803D 0%, #22C55E 50%, #15803D 100%);
+  background-size: 200% 100%;
+  animation: ms-shimmer 2.2s linear infinite;
+}
+
+/* ---------- Gráfico SVG interactivo (#seoSpark / #clientDrawerSpark) ---------- */
+.canvas .spark.spark--svg,
+.spark--drawer.spark--svg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: auto;
+  min-height: 0;
+  padding: 14px 16px 10px;
+  align-items: stretch;
+  overflow: visible;
+  background: #FFFFFF;
+  border: 1px solid #E2E8E0;
+  border-radius: var(--radius-card);
+}
+
+.spark--drawer.spark--svg {
+  padding: 10px 12px 8px;
+  border-radius: 12px;
+}
+
+.spark-svg__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spark-svg__title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.spark-svg__meta {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #15803D;
+}
+
+.spark-svg__stage {
+  position: relative;
+  width: 100%;
+  height: 124px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.spark--drawer .spark-svg__stage {
+  height: 78px;
+}
+
+.spark-svg__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.spark-svg__grid {
+  stroke: #E7EEE9;
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.spark-svg__grid--base {
+  stroke-dasharray: none;
+  stroke: #DCE5DF;
+}
+
+.spark-svg__area {
+  animation: ms-area-in 0.5s ease both;
+}
+
+.spark-svg__line {
+  fill: none;
+  stroke: #15803D;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: ms-draw-line 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.spark-svg__cross {
+  stroke: #94A39B;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.spark-svg__halo {
+  fill: rgba(21, 128, 61, 0.18);
+  pointer-events: none;
+}
+
+.spark-svg__dot {
+  fill: #15803D;
+  stroke: #FFFFFF;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.spark-svg__tip {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #0F241D;
+  color: #F4FBF7;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(15, 36, 29, 0.22);
+  font-variant-numeric: tabular-nums;
+  z-index: 3;
+}
+
+.spark-svg__tip em {
+  font-style: normal;
+  color: #A7DFBE;
+  font-weight: 500;
+  background: none;
+  padding: 0;
+}
+
+.spark-svg__tip strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.spark-svg__tip span {
+  font-size: 11px;
+  letter-spacing: 0;
+  color: rgba(244, 251, 247, 0.78);
+}
+
+.spark-svg__axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #6B7280;
+}
+
+/* ---------- Flujo de cobros animado + línea promedio ---------- */
+.canvas .cash-chart__bars {
+  position: relative;
+}
+
+.canvas .cash-chart__avg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--avg-pct, 50%);
+  border-top: 1px dashed rgba(21, 128, 61, 0.45);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.canvas .cash-chart__avg span {
+  position: absolute;
+  right: 4px;
+  top: -17px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #F0FDF4;
+  color: #15803D;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas .chart-bar.has-val {
+  background: linear-gradient(180deg, #10B981, #15803D);
+  opacity: 0.78;
+  transform-origin: bottom center;
+  animation: ms-bar-grow 0.42s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--bar-i, 0) * 14ms);
+}
+
+.canvas .chart-bar.has-val:hover,
+.canvas .chart-bar.has-val.is-active {
+  opacity: 1;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgba(21, 128, 61, 0.22);
+}
+
+.canvas .chart-bar__tip {
+  background: #0F241D;
+  color: #F4FBF7;
+  border-color: transparent;
+  box-shadow: 0 8px 20px rgba(15, 36, 29, 0.22);
+  border-radius: 999px;
+  padding: 4px 9px;
+}
+
+/* ---------- Gauges PageSpeed y Barras GA4/SERP en Inspector ---------- */
+.psi-gauges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.psi-gauge {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 10px 12px;
+  border: 1px solid #E2E8E0;
+  border-radius: 14px;
+  background: #FAFDFB;
+}
+
+.psi-gauge__svg {
+  width: 72px;
+  height: 72px;
+  transform: rotate(-90deg);
+}
+
+.psi-gauge__bg {
+  fill: none;
+  stroke: #E5ECE8;
+  stroke-width: 6;
+}
+
+.psi-gauge__arc {
+  fill: none;
+  stroke: #15803D;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dashoffset: var(--arc-off, 0);
+  animation: ms-gauge-fill 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.psi-gauge--warn .psi-gauge__arc { stroke: #D97706; }
+.psi-gauge--bad .psi-gauge__arc { stroke: #DC2626; }
+.psi-gauge--idle .psi-gauge__arc { stroke: #9CA3AF; }
+
+.psi-gauge__center {
+  position: absolute;
+  top: 14px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.psi-gauge__center strong {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #111827;
+}
+
+.psi-gauge--good .psi-gauge__center strong { color: #15803D; }
+.psi-gauge--warn .psi-gauge__center strong { color: #B45309; }
+.psi-gauge--bad .psi-gauge__center strong { color: #B91C1C; }
+
+.psi-gauge__label {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.psi-gauge__sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #6B7280;
+  font-variant-numeric: tabular-nums;
+}
+
+.api-bars {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.api-bars__row {
+  display: grid;
+  gap: 4px;
+}
+
+.api-bars__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.api-bars__label {
+  color: #111827;
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.api-bars__row.is-ours .api-bars__label {
+  color: #15803D;
+  font-weight: 700;
+}
+
+.api-bars__val {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #4B5563;
+}
+
+.api-bars__track {
+  height: 7px;
+  border-radius: 999px;
+  background: #EDF2EF;
+  overflow: hidden;
+}
+
+.api-bars__fill {
+  display: block;
+  height: 100%;
+  width: var(--w, 0%);
+  border-radius: 999px;
+  background: linear-gradient(90deg, #15803D, #10B981);
+  transform-origin: left center;
+  animation: ms-bar-x 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+
+.api-bars__row.is-rival .api-bars__fill {
+  background: linear-gradient(90deg, #475569, #94A3B8);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .sidebar,
-  .canvas .stat,
-  .canvas .seo-kpi,
-  .canvas .seo-board__card,
-  .btn {
-    transition: none;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

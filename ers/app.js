@@ -1859,10 +1859,92 @@ class AppController {
   showToast(message, ms = 2800) {
     this.dom.toast.textContent = message;
     this.dom.toast.hidden = false;
+    this.dom.toast.classList.remove("is-toast-in");
+    void this.dom.toast.offsetWidth;
+    this.dom.toast.classList.add("is-toast-in");
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.dom.toast.hidden = true;
+      this.dom.toast.classList.remove("is-toast-in");
     }, ms);
+  }
+
+  prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  // Count-up numérico con cancelación segura para evitar jitter al cambiar de cliente/rango.
+  animateValue(el, target, formatter, duration = 340) {
+    if (!el) return;
+    const to = Number(target);
+    if (!Number.isFinite(to)) {
+      el.textContent = formatter(target);
+      delete el.dataset.animVal;
+      return;
+    }
+    const prevRaw = el.dataset.animVal;
+    const from = prevRaw !== undefined && Number.isFinite(Number(prevRaw)) ? Number(prevRaw) : null;
+    if (el._animRaf) {
+      cancelAnimationFrame(el._animRaf);
+      el._animRaf = 0;
+    }
+    el.dataset.animVal = String(to);
+    if (this.prefersReducedMotion() || from === null || Math.abs(to - from) < 0.0001) {
+      el.textContent = formatter(to);
+      return;
+    }
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = from + (to - from) * eased;
+      el.textContent = formatter(t >= 1 ? to : val);
+      if (t < 1) {
+        el._animRaf = requestAnimationFrame(step);
+      } else {
+        el._animRaf = 0;
+      }
+    };
+    el._animRaf = requestAnimationFrame(step);
+  }
+
+  openDrawer(drawer, backdrop) {
+    if (!drawer) return;
+    if (drawer._closeTimer) {
+      clearTimeout(drawer._closeTimer);
+      drawer._closeTimer = 0;
+    }
+    if (backdrop) {
+      backdrop.hidden = false;
+      backdrop.classList.remove("is-open");
+    }
+    drawer.hidden = false;
+    drawer.setAttribute("aria-hidden", "false");
+    drawer.classList.remove("is-open");
+    void drawer.offsetWidth;
+    drawer.classList.add("is-open");
+    if (backdrop) backdrop.classList.add("is-open");
+  }
+
+  closeDrawer(drawer, backdrop) {
+    if (!drawer) return;
+    if (drawer._closeTimer) {
+      clearTimeout(drawer._closeTimer);
+      drawer._closeTimer = 0;
+    }
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
+    if (backdrop) backdrop.classList.remove("is-open");
+    if (this.prefersReducedMotion() || drawer.hidden) {
+      drawer.hidden = true;
+      if (backdrop) backdrop.hidden = true;
+      return;
+    }
+    drawer._closeTimer = setTimeout(() => {
+      drawer.hidden = true;
+      if (backdrop) backdrop.hidden = true;
+      drawer._closeTimer = 0;
+    }, 230);
   }
 
   /* ---------- Copiloto ---------- */
@@ -1874,9 +1956,7 @@ class AppController {
   openChat(clientId = null) {
     if (clientId) this.chatFocusClientId = clientId;
     this.chatOpen = true;
-    this.dom.chatDrawer.hidden = false;
-    this.dom.chatDrawer.setAttribute("aria-hidden", "false");
-    this.dom.chatBackdrop.hidden = false;
+    this.openDrawer(this.dom.chatDrawer, this.dom.chatBackdrop);
     this.dom.btnChatOpen.setAttribute("aria-expanded", "true");
     this.updateChatContextLabel();
     this.dom.chatInput.focus();
@@ -1884,9 +1964,7 @@ class AppController {
 
   closeChat() {
     this.chatOpen = false;
-    this.dom.chatDrawer.hidden = true;
-    this.dom.chatDrawer.setAttribute("aria-hidden", "true");
-    this.dom.chatBackdrop.hidden = true;
+    this.closeDrawer(this.dom.chatDrawer, this.dom.chatBackdrop);
     this.dom.btnChatOpen.setAttribute("aria-expanded", "false");
   }
 
@@ -2252,13 +2330,13 @@ class AppController {
     const dueTotal = dueSoon.reduce((sum, c) => sum + (Number(c.valueCLP) || 0), 0);
     const overdue = dueSoon.filter((c) => BillingModule.daysUntil(c.nextBillingDate) < 0).length;
 
-    this.dom.statBillingValue.textContent = FinanceModule.formatCLP(dueTotal);
+    this.animateValue(this.dom.statBillingValue, dueTotal, (v) => FinanceModule.formatCLP(Math.round(v)));
     this.dom.statBillingMeta.textContent = dueSoon.length
       ? `${dueSoon.length} en 7 días${overdue ? ` · ${overdue} vencido${overdue === 1 ? "" : "s"}` : ""}`
       : "Nada por cobrar";
     this.dom.statBilling.classList.toggle("is-alert", overdue > 0);
 
-    this.dom.statMrrValue.textContent = FinanceModule.formatCLP(metrics.mrr);
+    this.animateValue(this.dom.statMrrValue, metrics.mrr, (v) => FinanceModule.formatCLP(Math.round(v)));
     this.dom.statMrrMeta.textContent = `${metrics.activeCount} activo${metrics.activeCount === 1 ? "" : "s"}${metrics.devCount ? ` · ${metrics.devCount} en dev` : ""}`;
 
     const hosts = this.seoHosts();
@@ -2267,7 +2345,12 @@ class AppController {
       (sum, h) => sum + this.visibleSignals(h.host).filter((s) => s.severity >= 3).length,
       0
     );
-    this.dom.statAlertsValue.textContent = scanned.length ? String(critical) : "—";
+    if (scanned.length) {
+      this.animateValue(this.dom.statAlertsValue, critical, (v) => String(Math.round(v)));
+    } else {
+      delete this.dom.statAlertsValue.dataset.animVal;
+      this.dom.statAlertsValue.textContent = "—";
+    }
     this.dom.statAlertsMeta.textContent = hosts.length
       ? `${scanned.length}/${hosts.length} sitios revisados`
       : "Agrega el sitio de un cliente";
@@ -5394,21 +5477,15 @@ class AppController {
     }
     this.apiInspectorOpen = true;
     this.apiInspectorSource = source;
-    backdrop.hidden = false;
-    drawer.hidden = false;
-    drawer.setAttribute("aria-hidden", "false");
     this.paintApiInspector(source);
+    this.openDrawer(drawer, backdrop);
     document.getElementById("btnApiInspectorClose")?.focus();
   }
 
   closeApiInspector({ restoreFocus = true } = {}) {
     const drawer = document.getElementById("apiInspectorDrawer");
     const backdrop = document.getElementById("apiInspectorBackdrop");
-    if (drawer) {
-      drawer.hidden = true;
-      drawer.setAttribute("aria-hidden", "true");
-    }
-    if (backdrop) backdrop.hidden = true;
+    this.closeDrawer(drawer, backdrop);
     const wasOpen = Boolean(this.apiInspectorOpen);
     this.apiInspectorOpen = false;
     this.apiInspectorSource = "";
@@ -5610,21 +5687,37 @@ class AppController {
     const sessions = pages.reduce((sum, page) => sum + Number(page.sessions || 0), 0);
     const events = pages.reduce((sum, page) => sum + Number(page.keyEvents || 0), 0);
     const contacts = pages.reduce((sum, page) => sum + Number(page.contacts || 0), 0);
+    const convRate = sessions > 0 ? `${((Math.max(contacts, events) / sessions) * 100).toFixed(1)}%` : "0.0%";
     this.#inspectFacts(body, [
       ["Sesiones", GscModule.fmt(sessions)],
       ["Eventos clave", GscModule.fmt(events)],
       ["Contactos", GscModule.fmt(contacts)],
+      ["Tasa contacto", convRate],
     ]);
-    this.#inspectNote(body, "Contactos agrupa WhatsApp, llamadas, formularios y correo medidos en el sitio. El mix completo por canal de tráfico se despliega en el Informe Estudio / Cliente.");
-    const ranked = pages.filter((page) => Number(page.sessions) > 0).slice(0, 6);
+    this.#inspectNote(body, "Contactos agrupa WhatsApp, llamadas, formularios y correo medidos en el sitio. El mix completo por canal se despliega en el Informe Estudio / Cliente.");
+    const ranked = pages.filter((page) => Number(page.sessions) > 0).sort((a, b) => Number(b.sessions || 0) - Number(a.sessions || 0)).slice(0, 6);
     if (ranked.length) {
-      this.#inspectSectionTitle(body, "Páginas con sesiones");
-      this.#inspectTable(body, ["Página", "Sesiones", "Eventos", "Contactos"], ranked.map((page) => [
-        page.path || "/",
-        GscModule.fmt(page.sessions || 0),
-        GscModule.fmt(page.keyEvents || 0),
-        GscModule.fmt(page.contacts || 0),
-      ]));
+      this.#inspectSectionTitle(body, "Tráfico y contactos por página");
+      const maxSess = Math.max(...ranked.map((p) => Number(p.sessions || 0)), 1);
+      const bars = document.createElement("div");
+      bars.className = "api-bars";
+      ranked.forEach((page, i) => {
+        const s = Number(page.sessions || 0);
+        const c = Number(page.contacts || 0);
+        const pct = Math.max(4, Math.round((s / maxSess) * 100));
+        const row = document.createElement("div");
+        row.className = "api-bars__row";
+        row.style.setProperty("--i", String(i));
+        row.innerHTML = `
+          <div class="api-bars__head">
+            <span class="api-bars__label">${this.#esc(page.path || "/")}</span>
+            <strong class="api-bars__val">${GscModule.fmt(s)} ses. · ${GscModule.fmt(c)} cont.</strong>
+          </div>
+          <div class="api-bars__track"><span class="api-bars__fill" style="--w:${pct}%"></span></div>
+        `;
+        bars.appendChild(row);
+      });
+      body.appendChild(bars);
     } else {
       this.#inspectNote(body, "La propiedad está vinculada, pero este periodo no trae sesiones por página.");
     }
@@ -5652,6 +5745,31 @@ class AppController {
     if (!rows.length) {
       this.#inspectNote(body, "Hay keyword medida, sin tabla de competidores en este corte.");
       return;
+    }
+    const scored = rows.filter((r) => r?.onpage_score != null && Number.isFinite(Number(r.onpage_score)));
+    if (scored.length) {
+      this.#inspectSectionTitle(body, "Fuerza On-Page vs competencia");
+      const bars = document.createElement("div");
+      bars.className = "api-bars";
+      scored.forEach((row, i) => {
+        const sc = Math.max(0, Math.min(100, Math.round(Number(row.onpage_score))));
+        const isOurs = row.role === "ours";
+        const label = isOurs
+          ? `${host} (tú)`
+          : (row.domain || `Competidor #${row.rank ?? i + 1}`);
+        const item = document.createElement("div");
+        item.className = `api-bars__row ${isOurs ? "is-ours" : "is-rival"}`;
+        item.style.setProperty("--i", String(i));
+        item.innerHTML = `
+          <div class="api-bars__head">
+            <span class="api-bars__label">${this.#esc(label)}</span>
+            <strong class="api-bars__val">${sc}/100</strong>
+          </div>
+          <div class="api-bars__track"><span class="api-bars__fill" style="--w:${Math.max(4, sc)}%"></span></div>
+        `;
+        bars.appendChild(item);
+      });
+      body.appendChild(bars);
     }
     this.#inspectSectionTitle(body, "Competidores detectados");
     this.#inspectTable(body, ["Dominio", "Pos.", "Título"], rows.map((row, idx) => {
@@ -5699,6 +5817,28 @@ class AppController {
     ]);
   }
 
+  #inspectGaugeCard(label, score, sub = "") {
+    const num = score != null && Number.isFinite(Number(score)) ? Math.max(0, Math.min(100, Math.round(Number(score)))) : null;
+    const tone = num == null ? "idle" : num >= 90 ? "good" : num >= 50 ? "warn" : "bad";
+    const r = 28;
+    const c = 2 * Math.PI * r;
+    const offset = num == null ? c : c * (1 - num / 100);
+    const card = document.createElement("div");
+    card.className = `psi-gauge psi-gauge--${tone}`;
+    card.innerHTML = `
+      <svg class="psi-gauge__svg" viewBox="0 0 72 72" aria-hidden="true">
+        <circle class="psi-gauge__bg" cx="36" cy="36" r="${r}" />
+        <circle class="psi-gauge__arc" cx="36" cy="36" r="${r}" stroke-dasharray="${c.toFixed(1)}" style="--arc-c:${c.toFixed(1)};--arc-off:${offset.toFixed(1)}" />
+      </svg>
+      <div class="psi-gauge__center">
+        <strong>${num == null ? "—" : num}</strong>
+      </div>
+      <span class="psi-gauge__label">${this.#esc(label)}</span>
+      ${sub ? `<small class="psi-gauge__sub">${this.#esc(sub)}</small>` : ""}
+    `;
+    return card;
+  }
+
   #inspectPsi(body, host) {
     const allPages = this.auditData.get(host)?.board?.pages || [];
     const pages = allPages.filter((page) => page?.psiScore != null || page?.psiDesktop != null);
@@ -5707,14 +5847,29 @@ class AppController {
       return;
     }
     const ordered = [...pages].sort((a, b) => (a.path === "/" ? -1 : 0) - (b.path === "/" ? -1 : 0));
+    const home = ordered.find((p) => p.path === "/") || ordered[0];
     const hasDesktop = ordered.some((page) => page.psiDesktop != null);
+    const mobScores = ordered.map((p) => Number(p.psiScore)).filter((n) => Number.isFinite(n));
+    const avgMob = mobScores.length ? Math.round(mobScores.reduce((a, b) => a + b, 0) / mobScores.length) : null;
+
+    const gauges = document.createElement("div");
+    gauges.className = "psi-gauges";
+    gauges.appendChild(this.#inspectGaugeCard("Home Móvil", home?.psiScore ?? null, home?.psiLcp ? `LCP ${home.psiLcp}` : ""));
+    gauges.appendChild(
+      hasDesktop
+        ? this.#inspectGaugeCard("Home Desktop", home?.psiDesktop ?? null, home?.psiCls ? `CLS ${home.psiCls}` : "")
+        : this.#inspectGaugeCard("Promedio Móvil", avgMob, `${ordered.length} URL${ordered.length === 1 ? "" : "s"}`)
+    );
+    body.appendChild(gauges);
+
+    this.#inspectSectionTitle(body, "Detalle por URL");
     this.#inspectTable(body, ["URL", "Móvil", "Desktop", "LCP"], ordered.map((page) => {
       const mobile = page.psiScore != null ? `${Number(page.psiScore)}/100` : "—";
       const desktop = page.psiDesktop != null ? `${Number(page.psiDesktop)}/100` : "—";
       return [page.path || "/", mobile, desktop, page.psiLcp || "—"];
     }));
     if (!hasDesktop) {
-      this.#inspectNote(body, "El resumen en memoria almacena el puntaje móvil y LCP de cada URL; la medición desktop completa se consolida en el informe.");
+      this.#inspectNote(body, "Pulsa «Actualizar» en el sitio para incorporar los puntajes Desktop junto a Móvil en caché.");
     }
   }
 
@@ -6338,10 +6493,10 @@ class AppController {
       }
     }
 
-    this.dom.seoClicks.textContent = GscModule.fmt(totals.clicks);
-    this.dom.seoImpressions.textContent = GscModule.fmt(totals.impressions);
-    this.dom.seoCtr.textContent = GscModule.pct(totals.ctr);
-    this.dom.seoPosition.textContent = GscModule.pos(totals.position);
+    this.animateValue(this.dom.seoClicks, Number(totals.clicks || 0), (v) => GscModule.fmt(v));
+    this.animateValue(this.dom.seoImpressions, Number(totals.impressions || 0), (v) => GscModule.fmt(v));
+    this.animateValue(this.dom.seoCtr, Number(totals.ctr || 0), (v) => GscModule.pct(v));
+    this.animateValue(this.dom.seoPosition, Number(totals.position || 0), (v) => GscModule.pos(v));
 
     const pairs = [
       [this.dom.seoClicksDelta, delta.clicks, {}],
@@ -6372,18 +6527,136 @@ class AppController {
     const el = target || this.dom.seoSpark;
     if (!el) return;
     el.innerHTML = "";
+    el.classList.remove("spark--svg");
     if (!daily.length) return;
     const rows = this.#sparkRows(daily, days);
-    const max = Math.max(...rows.map((d) => d.clicks), 1);
-    const fragment = document.createDocumentFragment();
-    rows.forEach((day) => {
-      const bar = document.createElement("span");
-      bar.className = "spark__bar";
-      bar.style.setProperty("--h", `${Math.max((day.clicks / max) * 100, 2)}%`);
-      bar.title = `${day.date}: ${GscModule.fmt(day.clicks)} clics`;
-      fragment.appendChild(bar);
+    if (!rows.length) return;
+
+    const compact = el.classList.contains("spark--drawer");
+    const W = compact ? 360 : 840;
+    const H = compact ? 84 : 132;
+    const padL = compact ? 8 : 14;
+    const padR = compact ? 8 : 14;
+    const padT = compact ? 14 : 20;
+    const padB = compact ? 18 : 24;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+    const max = Math.max(...rows.map((d) => Number(d.clicks) || 0), 1);
+    const totalClicks = rows.reduce((s, d) => s + (Number(d.clicks) || 0), 0);
+    const gradId = `sparkGrad-${compact ? "d" : "m"}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const pts = rows.map((d, i) => {
+      const x = rows.length === 1 ? padL + innerW / 2 : padL + (i / (rows.length - 1)) * innerW;
+      const clicks = Number(d.clicks) || 0;
+      const y = padT + innerH - (clicks / max) * innerH;
+      return { x, y, clicks, impressions: Number(d.impressions || 0), date: d.date || "" };
     });
-    el.appendChild(fragment);
+
+    // Curva Catmull-Rom suavizada con clamp vertical para nunca caer bajo el eje X.
+    const smoothPath = (points) => {
+      if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+      let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+      const floorY = padT + innerH;
+      const clampY = (y) => Math.max(padT, Math.min(floorY, y));
+      for (let i = 0; i < points.length - 1; i++) {
+        const p0 = points[Math.max(0, i - 1)];
+        const p1 = points[i];
+        const p2 = points[i + 1];
+        const p3 = points[Math.min(points.length - 1, i + 2)];
+        const cp1x = p1.x + (p2.x - p0.x) / 6;
+        const cp1y = clampY(p1.y + (p2.y - p0.y) / 6);
+        const cp2x = p2.x - (p3.x - p1.x) / 6;
+        const cp2y = clampY(p2.y - (p3.y - p1.y) / 6);
+        d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+      }
+      return d;
+    };
+
+    const lineD = smoothPath(pts);
+    const baseY = (padT + innerH).toFixed(1);
+    const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${baseY} L ${pts[0].x.toFixed(1)} ${baseY} Z`;
+    const midY = (padT + innerH / 2).toFixed(1);
+    const fmtDate = (iso) => {
+      if (!iso) return "";
+      const [y, m, d] = iso.split("-");
+      return d && m ? `${d}/${m}` : iso;
+    };
+    const firstLabel = fmtDate(pts[0].date);
+    const midLabel = fmtDate(pts[Math.floor(pts.length / 2)].date);
+    const lastLabel = fmtDate(pts[pts.length - 1].date);
+
+    el.classList.add("spark--svg");
+    el.innerHTML = `
+      <div class="spark-svg__head">
+        <span class="spark-svg__title">${compact ? "Tendencia 28d" : "Clics diarios"}</span>
+        <span class="spark-svg__meta">Máx ${GscModule.fmt(max)} · Total ${GscModule.fmt(totalClicks)}</span>
+      </div>
+      <div class="spark-svg__stage">
+        <svg class="spark-svg__canvas" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Tendencia de clics">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#15803D" stop-opacity="0.24" />
+              <stop offset="100%" stop-color="#15803D" stop-opacity="0.01" />
+            </linearGradient>
+          </defs>
+          <line class="spark-svg__grid" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" />
+          <line class="spark-svg__grid" x1="${padL}" y1="${midY}" x2="${W - padR}" y2="${midY}" />
+          <line class="spark-svg__grid spark-svg__grid--base" x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" />
+          <path class="spark-svg__area" d="${areaD}" fill="url(#${gradId})" />
+          <path class="spark-svg__line" d="${lineD}" pathLength="1" />
+          <line class="spark-svg__cross" x1="0" y1="${padT}" x2="0" y2="${baseY}" hidden />
+          <circle class="spark-svg__halo" cx="0" cy="0" r="7" hidden />
+          <circle class="spark-svg__dot" cx="0" cy="0" r="3.5" hidden />
+        </svg>
+        <div class="spark-svg__tip" hidden></div>
+      </div>
+      <div class="spark-svg__axis">
+        <span>${this.#esc(firstLabel)}</span>
+        <span>${this.#esc(midLabel)}</span>
+        <span>${this.#esc(lastLabel)}</span>
+      </div>
+    `;
+
+    const stage = el.querySelector(".spark-svg__stage");
+    const svg = el.querySelector(".spark-svg__canvas");
+    const cross = el.querySelector(".spark-svg__cross");
+    const halo = el.querySelector(".spark-svg__halo");
+    const dot = el.querySelector(".spark-svg__dot");
+    const tip = el.querySelector(".spark-svg__tip");
+    if (!stage || !svg || !cross || !halo || !dot || !tip) return;
+
+    const showPoint = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const idx = Math.round(ratio * (pts.length - 1));
+      const p = pts[idx];
+      if (!p) return;
+      cross.setAttribute("x1", p.x.toFixed(1));
+      cross.setAttribute("x2", p.x.toFixed(1));
+      cross.hidden = false;
+      halo.setAttribute("cx", p.x.toFixed(1));
+      halo.setAttribute("cy", p.y.toFixed(1));
+      halo.hidden = false;
+      dot.setAttribute("cx", p.x.toFixed(1));
+      dot.setAttribute("cy", p.y.toFixed(1));
+      dot.hidden = false;
+
+      const impLine = p.impressions > 0 ? ` · ${GscModule.fmt(p.impressions)} imp.` : "";
+      tip.innerHTML = `<em>${this.#esc(p.date)}</em><strong>${GscModule.fmt(p.clicks)} clics</strong><span>${impLine}</span>`;
+      tip.hidden = false;
+      const pctX = (p.x / W) * 100;
+      tip.style.left = `${Math.max(12, Math.min(88, pctX))}%`;
+    };
+
+    stage.addEventListener("pointermove", (ev) => showPoint(ev.clientX));
+    stage.addEventListener("pointerdown", (ev) => showPoint(ev.clientX));
+    stage.addEventListener("pointerleave", () => {
+      cross.hidden = true;
+      halo.hidden = true;
+      dot.hidden = true;
+      tip.hidden = true;
+    });
   }
 
   #sparkRows(daily, days) {
@@ -6395,8 +6668,9 @@ class AppController {
       if (Number.isNaN(dt.getTime())) return;
       dt.setUTCDate(dt.getUTCDate() - dt.getUTCDay());
       const key = dt.toISOString().slice(0, 10);
-      const prev = weeks.get(key) || { date: key, clicks: 0 };
+      const prev = weeks.get(key) || { date: key, clicks: 0, impressions: 0 };
       prev.clicks += Number(day.clicks) || 0;
+      prev.impressions += Number(day.impressions) || 0;
       weeks.set(key, prev);
     });
     return [...weeks.values()];
@@ -7816,9 +8090,7 @@ class AppController {
     this.chatFocusClientId = id;
     this.updateChatContextLabel();
     this.renderClientProfile();
-    this.dom.clientDrawer.hidden = false;
-    this.dom.clientDrawer.setAttribute("aria-hidden", "false");
-    if (this.dom.clientDrawerBackdrop) this.dom.clientDrawerBackdrop.hidden = false;
+    this.openDrawer(this.dom.clientDrawer, this.dom.clientDrawerBackdrop);
     this.dom.btnClientDrawerClose?.focus();
 
     const host = GscModule.hostOf(client.siteUrl);
@@ -7828,10 +8100,8 @@ class AppController {
   }
 
   closeClientProfile() {
-    if (!this.dom.clientDrawer || this.dom.clientDrawer.hidden) return;
-    this.dom.clientDrawer.hidden = true;
-    this.dom.clientDrawer.setAttribute("aria-hidden", "true");
-    if (this.dom.clientDrawerBackdrop) this.dom.clientDrawerBackdrop.hidden = true;
+    if (!this.dom.clientDrawer || (this.dom.clientDrawer.hidden && !this.profileClientId)) return;
+    this.closeDrawer(this.dom.clientDrawer, this.dom.clientDrawerBackdrop);
     this.profileClientId = null;
   }
 
@@ -8159,17 +8429,30 @@ class AppController {
 
     const maxTotal = Math.max(...series.map((b) => b.total), 1);
     const periodTotal = series.reduce((sum, b) => sum + b.total, 0);
+    const nonZero = series.filter((b) => b.total > 0);
+    const avgVal = nonZero.length ? nonZero.reduce((s, b) => s + b.total, 0) / nonZero.length : 0;
 
     this.dom.chartRangeLabel.textContent = `Próximos ${this.chartDays} días`;
-    this.dom.chartPeriodTotal.textContent = FinanceModule.formatCLP(periodTotal);
+    this.animateValue(this.dom.chartPeriodTotal, periodTotal, (v) => FinanceModule.formatCLP(Math.round(v)));
     this.dom.chartBars.innerHTML = "";
 
     const fragment = document.createDocumentFragment();
-    series.forEach((bucket) => {
+    if (avgVal > 0 && nonZero.length >= 2) {
+      const avgLine = document.createElement("div");
+      avgLine.className = "cash-chart__avg";
+      avgLine.style.setProperty("--avg-pct", `${Math.min(96, Math.max(6, (avgVal / maxTotal) * 100))}%`);
+      avgLine.innerHTML = `<span>Prom. ${FinanceModule.formatCLP(Math.round(avgVal))}</span>`;
+      fragment.appendChild(avgLine);
+    }
+    series.forEach((bucket, idx) => {
       const bar = document.createElement("div");
       bar.className = "chart-bar";
       if (bucket.isToday) bar.classList.add("is-today");
-      if (bucket.total > 0) bar.style.setProperty("--bar-h", `${(bucket.total / maxTotal) * 100}%`);
+      if (bucket.total > 0) {
+        bar.classList.add("has-val");
+        bar.style.setProperty("--bar-h", `${Math.max(6, (bucket.total / maxTotal) * 100)}%`);
+      }
+      bar.style.setProperty("--bar-i", String(Math.min(idx, 24)));
       bar.dataset.date = bucket.date;
       bar.title = bucket.total
         ? `${BillingModule.formatShort(bucket.date)}: ${FinanceModule.formatCLP(bucket.total)}`
@@ -8177,7 +8460,9 @@ class AppController {
 
       const tip = document.createElement("span");
       tip.className = "chart-bar__tip";
-      tip.textContent = bucket.total ? FinanceModule.formatCLP(bucket.total) : "—";
+      tip.textContent = bucket.total
+        ? `${BillingModule.formatShort(bucket.date)} · ${FinanceModule.formatCLP(bucket.total)}`
+        : BillingModule.formatShort(bucket.date);
       bar.appendChild(tip);
       fragment.appendChild(bar);
     });
