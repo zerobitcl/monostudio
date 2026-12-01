@@ -2478,6 +2478,30 @@ function dossierSerpFile(string $dataDir, string $host): string
     return $dataDir . '/seo-serp-' . md5($host) . '.json';
 }
 
+/**
+ * Ignora errores SERP anteriores a la última modificación de dataforseo.json
+ * para no mostrar credenciales viejas como fallo vigente en otros proyectos.
+ *
+ * @param array<string, mixed> $serpFile
+ */
+function dossierSerpError(string $dataDir, array $serpFile, string $host): string
+{
+    if ($host === '' || ($serpFile['host'] ?? '') !== $host) {
+        return '';
+    }
+    $err = (string) ($serpFile['error'] ?? '');
+    if ($err === '') {
+        return '';
+    }
+    $cfgPath = $dataDir . '/dataforseo.json';
+    $cfgMtime = is_file($cfgPath) ? (int) @filemtime($cfgPath) : 0;
+    $fetchedAt = (int) ($serpFile['fetchedAt'] ?? 0);
+    if ($cfgMtime > 0 && $fetchedAt > 0 && $cfgMtime > $fetchedAt) {
+        return '';
+    }
+    return $err;
+}
+
 /** @return list<string> */
 function dossierInventoryUrls(string $dataDir, string $host, array $siteCache = []): array
 {
@@ -2861,13 +2885,13 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
     $cached = gscReadJson($file, []);
     $age = time() - (int) ($cached['fetchedAt'] ?? 0);
     $hasErr = ($cached['error'] ?? '') !== '';
-    $ttl = $hasErr ? ($forceOnError ? 0 : 21600) : 604800;
+    // Solo cacheamos respuestas exitosas (7 días); los errores no se bloquean 6 h para poder reintentar apenas se corrijan credenciales o fallos transitorios.
     if (
-        ($cached['host'] ?? '') === $host
+        !$hasErr
+        && ($cached['host'] ?? '') === $host
         && ($cached['signature'] ?? '') === $signature
         && $age >= 0
-        && $age < $ttl
-        && !$hasErr
+        && $age < 604800
         && is_array($cached['byUrl'] ?? null)
         && $cached['byUrl'] !== []
     ) {
@@ -3025,7 +3049,7 @@ function dossierPack(string $dataDir, string $host): array
             }
         }
     }
-    $serpError = ($serpFile['host'] ?? '') === $host ? (string) ($serpFile['error'] ?? '') : '';
+    $serpError = dossierSerpError($dataDir, $serpFile, $host);
     $serpLocation = ($serpFile['host'] ?? '') === $host ? [
         'code' => (int) ($serpFile['locationCode'] ?? 0),
         'label' => (string) ($serpFile['locationLabel'] ?? ''),

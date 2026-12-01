@@ -638,7 +638,10 @@ final class DataForSeoService
     private function assertTop(array $data, int $http): void
     {
         if ($http === 401 || $http === 403) {
-            throw new RuntimeException('DataForSEO rechazó las credenciales.');
+            $detail = $this->statusMessage($data);
+            $code = (int) ($data['status_code'] ?? 0);
+            $suffix = trim(($code > 0 ? $code . ' ' : '') . ($detail !== '' && $detail !== 'error' ? $detail : ''));
+            throw new RuntimeException('DataForSEO rechazó las credenciales' . ($suffix !== '' ? ' (' . $suffix . ').' : '.'));
         }
         if ($http < 200 || $http >= 300) {
             throw new RuntimeException('DataForSEO HTTP ' . $http . ': ' . $this->statusMessage($data));

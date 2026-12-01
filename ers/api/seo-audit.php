@@ -3656,7 +3656,7 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = '', str
     $dfsService = new DataForSeoService($dataDir);
     $serpFile = gscReadJson(dossierSerpFile($dataDir, $host), []);
     $serpConfigured = $dfsService->isConfigured();
-    $serpError = ($serpFile['host'] ?? '') === $host ? (string) ($serpFile['error'] ?? '') : '';
+    $serpError = dossierSerpError($dataDir, $serpFile, $host);
     $prefs = dossierHostPrefs($dataDir, $host);
     $autoLoc = null;
     if ((int) ($prefs['locationCode'] ?? 0) <= 0) {
