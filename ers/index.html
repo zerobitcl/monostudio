@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261201a" />
-  <link rel="stylesheet" href="shell.css?v=20261201a" />
+  <link rel="stylesheet" href="styles.css?v=20261201b" />
+  <link rel="stylesheet" href="shell.css?v=20261201b" />
 </head>
 <body>
 
@@ -494,6 +494,29 @@
         </div>
 
         <div class="seo-evidence__pane" data-seo-pane="serp" hidden>
+          <form class="serp-monitor" id="serpMonitorForm" autocomplete="off">
+            <div class="serp-monitor__fields">
+              <label class="field">
+                <span>Keyword a monitorear</span>
+                <input type="text" id="serpMonitorKeyword" maxlength="120" placeholder="Ej: dentista ovalle, arriendo cabañas…" />
+              </label>
+              <label class="field motor__city">
+                <span>Ubicación exacta (DataForSEO <code>location_name</code>)</span>
+                <input type="text" id="serpMonitorLocation" placeholder="Ej: Ovalle,Coquimbo Region,Chile o Chile" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="serpMonitorLocationList" aria-expanded="false" />
+                <input type="hidden" id="serpMonitorLocationCode" value="" />
+                <ul class="motor__suggest" id="serpMonitorLocationList" role="listbox" hidden></ul>
+              </label>
+              <div class="serp-monitor__submit">
+                <button type="submit" class="btn btn--neon" id="btnSerpMonitorSave">Medir keyword</button>
+              </div>
+            </div>
+            <div class="serp-monitor__presets" id="serpMonitorPresets" aria-label="Ubicaciones rápidas">
+              <small>Rápidas:</small>
+              <button type="button" class="chip-btn" data-serp-loc="Chile" data-serp-code="2152">Chile</button>
+              <button type="button" class="chip-btn" data-serp-loc="La Serena,Coquimbo Region,Chile" data-serp-code="1003318">La Serena,Coquimbo Region,Chile</button>
+              <button type="button" class="chip-btn" data-serp-loc="Ovalle,Coquimbo Region,Chile" data-serp-code="">Ovalle,Coquimbo Region,Chile</button>
+            </div>
+          </form>
           <div id="serpBoard"></div>
           <section class="motor" id="motorPanel" hidden aria-labelledby="motorTitle">
             <header class="kw__head">
@@ -525,13 +548,10 @@
               <table class="seo-table">
                 <thead>
                   <tr>
-                    <th>Sitio</th>
-                    <th>Score</th>
+                    <th>Pos.</th>
+                    <th>Dominio</th>
                     <th>Title</th>
-                    <th>H1</th>
-                    <th>Palabras</th>
-                    <th>Schema</th>
-                    <th>Errores</th>
+                    <th>Descripción (Snippet)</th>
                   </tr>
                 </thead>
                 <tbody id="motorTableBody"></tbody>
@@ -580,12 +600,13 @@
                   <input type="url" name="sitemapUrl" id="gscSitemapUrl" placeholder="https://cliente.cl/sitemap.xml" />
                   <small class="field__hint">Se autodetecta desde Search Console o /sitemap.xml. Solo edita si tu sitemap está en otra ruta.</small>
                 </label>
-                <label class="field">
-                  <span>Ubicación de búsqueda (Ciudad SERP)</span>
-                  <input type="text" id="gscLocationQuery" placeholder="Auto (desde GMB o Chile)" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="gscLocationList" aria-expanded="false" />
+                <label class="field motor__city">
+                  <span>Ubicación de búsqueda (Ciudad SERP / <code>location_name</code>)</span>
+                  <input type="text" id="gscLocationQuery" placeholder="Ej: Ovalle,Coquimbo Region,Chile o Chile" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="gscLocationList" aria-expanded="false" />
                   <input type="hidden" name="locationCode" id="gscLocationCode" value="" />
+                  <input type="hidden" name="locationName" id="gscLocationName" value="" />
                   <ul class="motor__suggest" id="gscLocationList" role="listbox" hidden></ul>
-                  <small class="field__hint">Simula desde qué comuna busca tu cliente en Google (ej: Providencia, Concepción). Si lo dejas vacío, se detecta de Google Maps o usa Chile.</small>
+                  <small class="field__hint">Acepta comuna/ciudad del buscador o el <code>location_name</code> exacto de DataForSEO (ej: <code>Ovalle,Coquimbo Region,Chile</code>, <code>La Serena,Coquimbo Region,Chile</code>, <code>Chile</code>).</small>
                 </label>
                 <label class="field">
                   <span>Propiedad de Google Analytics <em class="field__optional">(ID numérico)</em></span>
@@ -825,7 +846,7 @@
     <div class="api-inspector__body" id="apiInspectorBody"></div>
   </aside>
 
-  <script src="app.js?v=20261201a"></script>
+  <script src="app.js?v=20261201b"></script>
   <script src="shell.js?v=20261125b"></script>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

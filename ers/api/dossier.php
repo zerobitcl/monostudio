@@ -2760,6 +2760,11 @@ function dossierSelectSerpTargets(string $host, array $kw, array $prefs, array $
         }
     };
 
+    $manualKw = trim((string) ($prefs['seoKeyword'] ?? ''));
+    if ($manualKw !== '') {
+        $best['/'] = ['url' => 'https://' . $host . '/', 'keyword' => $manualKw, 'score' => 2000000];
+    }
+
     foreach ($kw['buckets']['striking'] ?? [] as $row) {
         if (!is_array($row)) {
             continue;
@@ -2783,12 +2788,6 @@ function dossierSelectSerpTargets(string $host, array $kw, array $prefs, array $
             if (is_array($row)) {
                 $consider($row, 100 + (int) ($row['impressions'] ?? 0));
             }
-        }
-    }
-    if ($best === []) {
-        $manualKw = trim((string) ($prefs['seoKeyword'] ?? ''));
-        if ($manualKw !== '') {
-            $best['/'] = ['url' => 'https://' . $host . '/', 'keyword' => $manualKw, 'score' => 50];
         }
     }
     if ($best === []) {
@@ -2844,8 +2843,13 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
     }
     $code = (int) ($prefs['locationCode'] ?? 0);
     $label = '';
-    $name = '';
-    if ($code <= 0) {
+    $name = DataForSeoService::normalizeLocationName((string) ($prefs['locationName'] ?? ''));
+    if ($name !== '') {
+        $resolved = $service->resolveLocation($projectId, $code, $name);
+        $code = (int) ($resolved['location_code'] ?? $code);
+        $name = (string) ($resolved['location_name'] ?? $name);
+        $label = (string) ($resolved['label'] ?? $name);
+    } elseif ($code <= 0) {
         $gbp = function_exists('gbpPackForDossier') ? gbpPackForDossier($dataDir, $host, false, false) : [];
         $addr = trim((string) ($gbp['formattedAddress'] ?? ''));
         if ($addr !== '') {
@@ -2857,13 +2861,17 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
             }
         }
     }
-    if ($code <= 0) {
+    if ($code <= 0 && $name === '') {
         $code = DOSSIER_SERP_CHILE;
         $label = 'Chile';
         $name = 'Chile';
-    } elseif ($code === DOSSIER_SERP_CHILE) {
+    } elseif ($code === DOSSIER_SERP_CHILE && $name === '') {
         $label = 'Chile';
         $name = 'Chile';
+    } elseif ($name === '' && $code > 0) {
+        $resolved = $service->resolveLocation($projectId, $code, '');
+        $name = (string) ($resolved['location_name'] ?? '');
+        $label = (string) ($resolved['label'] ?? $name);
     }
     $jobs = [];
     foreach ($targets as $target) {
@@ -2877,7 +2885,7 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
     }
     $sigParts = [];
     foreach ($jobs as $job) {
-        $sigParts[] = dossierNormPath($job['url']) . '|' . gscAscii($job['keyword']) . '|' . $code;
+        $sigParts[] = dossierNormPath($job['url']) . '|' . gscAscii($job['keyword']) . '|' . $code . '|' . gscAscii($name);
     }
     sort($sigParts);
     $signature = md5(implode("\n", $sigParts));
@@ -2905,6 +2913,7 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
         $row = $dom['pages'][dossierNormPath($job['url'])] ?? [];
         $local[$job['url']] = [
             'title' => (string) ($row['title'] ?? ''),
+            'meta' => (string) ($row['meta'] ?? ''),
             'h1' => (string) ($row['h1'] ?? ''),
             'words' => (int) ($row['mainWordCount'] ?? $row['wordCount'] ?? 0),
             'schema' => is_array($row['schemas'] ?? null) ? $row['schemas'] : [],
@@ -2920,6 +2929,7 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
             'signature' => $signature,
             'error' => '',
             'locationCode' => $code,
+            'locationName' => $name,
             'locationLabel' => $label !== '' ? $label : (string) ($probe['locationLabel'] ?? ''),
             'byUrl' => $probe['byUrl'],
         ]);
@@ -2931,6 +2941,7 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
             'signature' => $signature,
             'error' => ersClip($e->getMessage(), 300),
             'locationCode' => $code,
+            'locationName' => $name,
             'locationLabel' => $label,
             'byUrl' => is_array($cached['byUrl'] ?? null) ? $cached['byUrl'] : [],
         ]);
@@ -3052,8 +3063,9 @@ function dossierPack(string $dataDir, string $host): array
     $serpError = dossierSerpError($dataDir, $serpFile, $host);
     $serpLocation = ($serpFile['host'] ?? '') === $host ? [
         'code' => (int) ($serpFile['locationCode'] ?? 0),
+        'name' => (string) ($serpFile['locationName'] ?? ''),
         'label' => (string) ($serpFile['locationLabel'] ?? ''),
-    ] : ['code' => 0, 'label' => ''];
+    ] : ['code' => 0, 'name' => '', 'label' => ''];
     $geo = gscReadJson(dossierGeoFile($dataDir, $host), []);
     if (($geo['host'] ?? '') !== $host) {
         $geo = [];

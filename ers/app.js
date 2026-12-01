@@ -567,6 +567,15 @@ class SeoAuditModule {
     }).then((res) => SeoAuditModule.#read(res, "batch"));
   }
 
+  static serpSync(host, repo = "", focus = "integral") {
+    return fetch(`${SeoAuditModule.API}?action=serp-sync`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ host, repo, focus }),
+    }).then((res) => SeoAuditModule.#read(res, "batch"));
+  }
+
   /** Etiqueta corta de frescura a partir de timestamp Unix (segundos). */
   static fmtStamp(ts) {
     const at = Number(ts || 0);
@@ -1197,6 +1206,10 @@ class AppController {
     this.findingState = "pending";
     this.hostCityTimer = null;
     this.hostCitySeq = 0;
+    this.serpCityTimer = null;
+    this.serpCitySeq = 0;
+    this.serpMonitorBusy = false;
+    this.inspectSerpIdx = 0;
     this.motorTaskSig = "";
     this.motorTableSig = "";
     this.motorUrlSig = "";
@@ -1274,7 +1287,8 @@ class AppController {
       "seoClicksDelta", "seoImpressionsDelta", "seoCtrDelta", "seoPositionDelta",
       "btnGscRefresh", "btnSeoIndex", "btnClientReport", "btnStudioReport", "btnSeoPrint", "btnReportPdf", "btnReportFresh", "btnSeoBriefClose",
       "gscConfigForm", "gscSitemapUrl", "gscPages", "gscGa4Property", "ga4Properties", "ga4Hint",
-      "gscSeoKeyword", "gscLocationQuery", "gscLocationCode", "gscLocationList",
+      "gscSeoKeyword", "gscLocationQuery", "gscLocationCode", "gscLocationName", "gscLocationList",
+      "serpMonitorForm", "serpMonitorKeyword", "serpMonitorLocation", "serpMonitorLocationCode", "serpMonitorLocationList", "btnSerpMonitorSave", "serpMonitorPresets",
       "badgePlan", "badgeSerp", "badgeGeo", "badgeSprint", "btnPromptToggle", "cursorFiles",
       "radiografiaToggle", "radiografiaLamp", "radiografiaLive",
       "seoEvidence", "serpBoard", "decantList", "findingFilters", "findingCatalog", "pageCards",
@@ -1612,7 +1626,37 @@ class AppController {
       if (btn.dataset.findingState) this.findingState = btn.dataset.findingState;
       this.renderFindingCatalog();
     });
-    this.dom.gscLocationQuery?.addEventListener("input", () => this.queueHostCity());
+    this.dom.gscLocationQuery?.addEventListener("input", () => {
+      if (this.dom.gscLocationName) this.dom.gscLocationName.value = "";
+      if (this.dom.gscLocationCode) this.dom.gscLocationCode.value = "";
+      this.queueHostCity();
+    });
+    this.dom.gscLocationQuery?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.dom.gscLocationList) {
+        this.dom.gscLocationList.hidden = true;
+        this.dom.gscLocationQuery?.setAttribute("aria-expanded", "false");
+      }
+    });
+    this.dom.serpMonitorForm?.addEventListener("submit", (e) => this.handleSerpMonitorSubmit(e));
+    this.dom.serpMonitorLocation?.addEventListener("input", () => {
+      if (this.dom.serpMonitorLocationCode) this.dom.serpMonitorLocationCode.value = "";
+      this.queueSerpMonitorCity();
+    });
+    this.dom.serpMonitorLocation?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.dom.serpMonitorLocationList) {
+        this.dom.serpMonitorLocationList.hidden = true;
+        this.dom.serpMonitorLocation?.setAttribute("aria-expanded", "false");
+      }
+    });
+    this.dom.serpMonitorPresets?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-serp-loc]");
+      if (!btn || !this.dom.serpMonitorLocation) return;
+      this.dom.serpMonitorLocation.value = btn.dataset.serpLoc || "";
+      if (this.dom.serpMonitorLocationCode) {
+        this.dom.serpMonitorLocationCode.value = btn.dataset.serpCode || "";
+      }
+      if (this.dom.serpMonitorLocationList) this.dom.serpMonitorLocationList.hidden = true;
+    });
     this.dom.btnGbpSearch?.addEventListener("click", () => this.searchGbp());
     this.dom.gbpSearchInput?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -2930,6 +2974,7 @@ class AppController {
     const fold = document.getElementById("radiografiaFold");
     if (fold) fold.open = false;
     this.radioOpen = false;
+    this.inspectSerpIdx = 0;
     this.seoHost = host;
     localStorage.setItem(Store.KEYS.seoHost, host);
     this.renderSeo();
@@ -3611,6 +3656,44 @@ class AppController {
     if (this.dom.motorScoreMeta) this.dom.motorScoreMeta.textContent = "Score propio vs promedio top 3";
   }
 
+  static cleanAiExcerpt(raw, maxLen = 320) {
+    let text = String(raw || "").trim();
+    if (!text) return "";
+    text = text
+      .replace(/`?\[(?:Inicio|Fin)\s+del?\s+resaltado\]`?/gi, "")
+      .replace(/`?\[(?:Start|End)\s+of\s+highlight\]`?/gi, "")
+      .replace(/\[\[?\d+(?:\s*,\s*\d+)*\]?\]\([^)]*\)/g, "")
+      .replace(/\[\[?\d+(?:\s*,\s*\d+)*\]?\]\([^\)]*$/g, "")
+      .replace(/\[\[\d+(?:\s*,\s*\d+)*\]\]|\[\d+(?:\s*,\s*\d+)*\]/g, "")
+      .replace(/\[\[?\d*$/g, "")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^\)]*$/g, "$1")
+      .replace(/`/g, "")
+      .replace(/\*\*|__/g, "")
+      .replace(/\s*https?:\/\/\S*$/gi, "")
+      .replace(/\s*\[[^\]]*$/g, "")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text || maxLen <= 0) return "";
+    if (text.length <= maxLen) return text;
+    let cut = text.slice(0, maxLen - 1);
+    const spacePos = cut.lastIndexOf(" ");
+    if (spacePos >= Math.floor(maxLen * 0.6)) cut = cut.slice(0, spacePos);
+    cut = cut.replace(/[\s,;:(\[\{-]+$/g, "");
+    return cut ? `${cut}…` : "";
+  }
+
+  static clipSnippet(raw, maxLen = 120) {
+    const text = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    if (text.length <= maxLen) return text;
+    let cut = text.slice(0, maxLen - 1);
+    const spacePos = cut.lastIndexOf(" ");
+    if (spacePos >= Math.floor(maxLen * 0.6)) cut = cut.slice(0, spacePos);
+    return `${cut.replace(/[\s,;:(\[\{-]+$/g, "")}…`;
+  }
+
   paintMotorTable(plan) {
     const wrap = this.dom.motorTableWrap;
     const body = this.dom.motorTableBody;
@@ -3630,20 +3713,33 @@ class AppController {
     rows.forEach((row) => {
       const tr = document.createElement("tr");
       if (row.role === "ours") tr.className = "is-ours";
-      const cells = [
-        row.role === "ours" ? "Mi Web" : `Rival #${row.rank || "—"}`,
-        row.onpage_score == null ? "—" : String(row.onpage_score),
-        row.title || "—",
-        row.h1 || "—",
-        row.words == null ? "—" : String(row.words),
-        (row.schema || []).join(", ") || "—",
-        (row.errors || []).join(" · ") || "—",
-      ];
-      cells.forEach((text) => {
-        const td = document.createElement("td");
-        td.textContent = text;
-        tr.appendChild(td);
-      });
+      const posTd = document.createElement("td");
+      posTd.textContent = row.rank_label || (row.rank != null ? `#${row.rank}` : (row.role === "ours" ? ">10" : "—"));
+      const domTd = document.createElement("td");
+      const domLabel = row.domain || (row.url ? String(row.url).replace(/^https?:\/\/(?:www\.)?/i, "").split("/")[0] : "—");
+      if (row.url) {
+        const a = document.createElement("a");
+        a.href = row.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.className = "serp-domain-link";
+        a.textContent = domLabel;
+        domTd.appendChild(a);
+      } else {
+        domTd.textContent = domLabel;
+      }
+      if (row.role === "ours") {
+        const badge = document.createElement("span");
+        badge.className = "seo-tag is-good";
+        badge.textContent = "Tú";
+        domTd.append(" ", badge);
+      }
+      const titleTd = document.createElement("td");
+      titleTd.textContent = row.title || "—";
+      const snipTd = document.createElement("td");
+      snipTd.className = "serp-snippet";
+      snipTd.textContent = AppController.clipSnippet(row.description || "", 120) || "—";
+      tr.append(posTd, domTd, titleTd, snipTd);
       body.appendChild(tr);
     });
   }
@@ -5425,7 +5521,7 @@ class AppController {
       } else {
         this.#inspectNote(
           body,
-          "Credenciales listas. Al sincronizar el sitio o actualizar el plan, Search Console elige la keyword principal y DataForSEO mide Top 3, AI Overview y People Also Ask."
+          "Credenciales listas. Al sincronizar el sitio o medir una keyword en «Competencia e IA», DataForSEO mide el Top 5 orgánico, AI Overview y People Also Ask."
         );
       }
       const btn = document.createElement("button");
@@ -5439,59 +5535,91 @@ class AppController {
       body.appendChild(btn);
       return;
     }
-    const pack = packs.find((row) => row?.position) || packs[0];
+    if (packs.length > 1) {
+      const switcher = document.createElement("div");
+      switcher.className = "api-inspector__tabs";
+      packs.forEach((p, idx) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `chip-btn${idx === (this.inspectSerpIdx % packs.length) ? " is-active" : ""}`;
+        b.textContent = p.keyword || `Corte ${idx + 1}`;
+        b.addEventListener("click", () => {
+          this.inspectSerpIdx = idx;
+          this.paintApiInspector("serp");
+        });
+        switcher.appendChild(b);
+      });
+      body.appendChild(switcher);
+    }
+    const pack = packs[this.inspectSerpIdx % packs.length] || packs.find((row) => row?.position) || packs[0];
     const aio = pack.aiOverview || {};
-    const kwLabel = pack.locationLabel ? `${pack.keyword || "—"} (${pack.locationLabel})` : (pack.keyword || "—");
+    const locStr = pack.locationName || pack.locationLabel || "";
+    const kwLabel = locStr ? `${pack.keyword || "—"} (${locStr})` : (pack.keyword || "—");
     this.#inspectFacts(body, [
       ["Keyword monitoreada", kwLabel],
-      ["Posición orgánica", pack.position ? `#${pack.position}` : "Fuera del top 10"],
+      ["Posición orgánica", pack.position ? `#${pack.position}` : ">10 (fuera del top 10)"],
       ["Local Pack (Maps)", pack.localPack ? "Presente" : "No"],
       ["AI Overview", !aio.present ? "No" : aio.cited ? "Sí · cita el sitio" : "Sí · sin citar"],
     ]);
-    if (aio.present && aio.excerpt) {
-      this.#inspectNote(body, `Extracto AI Overview: ${aio.excerpt}`);
+    const cleanExcerpt = AppController.cleanAiExcerpt(aio.excerpt || "", 320);
+    if (aio.present && cleanExcerpt) {
+      this.#inspectNote(body, `Extracto AI Overview: ${cleanExcerpt}`);
     }
     const rows = Array.isArray(pack.rows) ? pack.rows : [];
+    const oursRow = rows.find((r) => r?.role === "ours");
+    if (oursRow && (oursRow.h1 || oursRow.words != null)) {
+      const bits = [];
+      if (oursRow.h1) bits.push(`H1 propio: ${oursRow.h1}`);
+      if (oursRow.words != null) bits.push(`Palabras en sitio: ${GscModule.fmt(oursRow.words)}`);
+      if (bits.length) this.#inspectNote(body, bits.join(" · "));
+    }
     if (!rows.length) {
       this.#inspectNote(body, "Hay keyword medida, sin tabla de competidores en este corte.");
       return;
     }
-    const scored = rows.filter((r) => r?.onpage_score != null && Number.isFinite(Number(r.onpage_score)));
-    if (scored.length) {
-      this.#inspectSectionTitle(body, "Fuerza On-Page vs competencia");
-      const bars = document.createElement("div");
-      bars.className = "api-bars";
-      scored.forEach((row, i) => {
-        const sc = Math.max(0, Math.min(100, Math.round(Number(row.onpage_score))));
-        const isOurs = row.role === "ours";
-        const label = isOurs
-          ? `${host} (tú)`
-          : (row.domain || `Competidor #${row.rank ?? i + 1}`);
-        const item = document.createElement("div");
-        item.className = `api-bars__row ${isOurs ? "is-ours" : "is-rival"}`;
-        item.style.setProperty("--i", String(i));
-        item.innerHTML = `
-          <div class="api-bars__head">
-            <span class="api-bars__label">${this.#esc(label)}</span>
-            <strong class="api-bars__val">${sc}/100</strong>
-          </div>
-          <div class="api-bars__track"><span class="api-bars__fill" style="--w:${Math.max(4, sc)}%"></span></div>
-        `;
-        bars.appendChild(item);
-      });
-      body.appendChild(bars);
-    }
-    this.#inspectSectionTitle(body, "Competidores detectados");
-    this.#inspectTable(body, ["Dominio", "Pos.", "Título"], rows.map((row, idx) => {
-      const label = row.role === "ours"
-        ? `${host} (tú)`
-        : (row.domain || (row.role && !/^compet/i.test(row.role) ? row.role : `Competidor #${row.rank ?? idx + 1}`));
-      return [
-        label,
-        row.rank != null ? `#${row.rank}` : "—",
-        row.title || row.h1 || "—",
-      ];
-    }));
+    this.#inspectSectionTitle(body, "Top 5 orgánico vs tu sitio");
+    const wrap = document.createElement("div");
+    wrap.className = "api-inspector__table-wrap";
+    const table = document.createElement("table");
+    table.className = "api-inspector__table";
+    table.innerHTML = "<thead><tr><th>Pos.</th><th>Dominio</th><th>Title</th><th>Descripción (Snippet)</th></tr></thead>";
+    const tbody = document.createElement("tbody");
+    rows.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+      const isOurs = row.role === "ours";
+      if (isOurs) tr.className = "is-ours";
+      const posTd = document.createElement("td");
+      posTd.textContent = row.rankLabel || (row.rank != null ? `#${row.rank}` : (isOurs ? ">10" : "—"));
+      const domTd = document.createElement("td");
+      const domLabel = isOurs ? host : (row.domain || `Competidor #${row.rank ?? idx + 1}`);
+      if (row.url) {
+        const a = document.createElement("a");
+        a.href = row.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.className = "serp-domain-link";
+        a.textContent = domLabel;
+        domTd.appendChild(a);
+      } else {
+        domTd.textContent = domLabel;
+      }
+      if (isOurs) {
+        const tag = document.createElement("span");
+        tag.className = "seo-tag is-good";
+        tag.textContent = "Tú";
+        domTd.append(" ", tag);
+      }
+      const titleTd = document.createElement("td");
+      titleTd.textContent = row.title || "—";
+      const snipTd = document.createElement("td");
+      snipTd.className = "serp-snippet";
+      snipTd.textContent = AppController.clipSnippet(row.description || "", 120) || "—";
+      tr.append(posTd, domTd, titleTd, snipTd);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    body.appendChild(wrap);
   }
 
   #inspectMaps(body, host) {
@@ -5925,6 +6053,7 @@ class AppController {
         pages: GscModule.parsePages(this.dom.gscPages?.value || ""),
         ga4Property: val,
         locationCode: Number(this.dom.gscLocationCode?.value || 0),
+        locationName: this.dom.gscLocationName?.value.trim() || "",
       });
       this.showToast("Propiedad GA4 guardada · sincronizando…");
       await this.loadSeoHost(host, true);
@@ -5960,8 +6089,8 @@ class AppController {
         : "Es obligatorio para buen SEO e indexación. Configúralo o pídelo en el Prompt.";
     }
     const loc = status?.serpLocation || {};
-    const effLabel = loc.effectiveLabel || "Chile";
-    const locSource = Number(loc.configuredCode || 0) > 0
+    const effLabel = loc.effectiveName || loc.effectiveLabel || "Chile";
+    const locSource = (Number(loc.configuredCode || 0) > 0 || Boolean(loc.configuredName))
       ? "manual"
       : Number(loc.autoCode || 0) > 0
         ? "auto desde Google Maps"
@@ -6712,12 +6841,177 @@ class AppController {
     const status = this.seoHost ? this.auditData.get(this.seoHost) : null;
     const board = status?.board || {};
     const insights = status?.audit?.insights || {};
+    this.syncSerpMonitorForm(status);
     this.renderSerpBoard(board.serp || []);
     this.renderDecant(insights.decant || []);
     this.renderFindingFilters();
     this.renderFindingCatalog(board.findings || []);
     this.renderPageCards(board.cards || []);
     this.renderHostTools(board);
+  }
+
+  syncSerpMonitorForm(status) {
+    if (!this.dom.serpMonitorForm) return;
+    const data = this.seoHost ? SeoStore.get(this.seoHost) : null;
+    const boardHost = status?.board?.host || {};
+    const loc = status?.serpLocation || {};
+    const firstPack = status?.board?.serp?.[0] || null;
+    if (this.dom.serpMonitorKeyword && document.activeElement !== this.dom.serpMonitorKeyword) {
+      this.dom.serpMonitorKeyword.value = data?.seoKeyword || boardHost.seoKeyword || firstPack?.keyword || "";
+    }
+    if (this.dom.serpMonitorLocation && document.activeElement !== this.dom.serpMonitorLocation) {
+      const name = data?.locationName || boardHost.locationName || loc.configuredName || loc.effectiveName || loc.effectiveLabel || "Chile";
+      this.dom.serpMonitorLocation.value = name;
+    }
+    if (this.dom.serpMonitorLocationCode && document.activeElement !== this.dom.serpMonitorLocation) {
+      const code = Number(data?.locationCode || boardHost.locationCode || loc.configuredCode || loc.effectiveCode || 0);
+      this.dom.serpMonitorLocationCode.value = code > 0 ? String(code) : "";
+    }
+    if (this.dom.btnSerpMonitorSave) {
+      this.dom.btnSerpMonitorSave.disabled = this.serpMonitorBusy || !this.seoHost;
+      this.dom.btnSerpMonitorSave.textContent = this.serpMonitorBusy ? "Midiendo…" : "Medir keyword";
+    }
+  }
+
+  queueSerpMonitorCity() {
+    const input = this.dom.serpMonitorLocation;
+    if (!input) return;
+    const query = input.value.trim();
+    clearTimeout(this.serpCityTimer);
+    if (query.length < 2) {
+      if (this.dom.serpMonitorLocationList) this.dom.serpMonitorLocationList.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      return;
+    }
+    this.serpCityTimer = setTimeout(() => this.searchSerpMonitorCities(query), 220);
+  }
+
+  async searchSerpMonitorCities(query) {
+    const client = this.clientForHost(this.seoHost);
+    const list = this.dom.serpMonitorLocationList;
+    const seq = ++this.serpCitySeq;
+    const paint = (matches) => {
+      if (!list || seq !== this.serpCitySeq) return;
+      list.replaceChildren();
+      const rows = matches.length
+        ? matches
+        : (/chile/i.test(query) ? [{ location_code: 2152, location_name: "Chile", label: "Chile" }] : []);
+      if (!rows.length) {
+        list.hidden = true;
+        this.dom.serpMonitorLocation?.setAttribute("aria-expanded", "false");
+        return;
+      }
+      rows.forEach((match) => {
+        const item = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const canonical = match.location_name || match.label || String(match.location_code);
+        btn.textContent = canonical;
+        btn.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          if (this.dom.serpMonitorLocationCode) {
+            this.dom.serpMonitorLocationCode.value = String(match.location_code || "");
+          }
+          if (this.dom.serpMonitorLocation) {
+            this.dom.serpMonitorLocation.value = canonical;
+            this.dom.serpMonitorLocation.setAttribute("aria-expanded", "false");
+          }
+          list.hidden = true;
+        });
+        item.appendChild(btn);
+        list.appendChild(item);
+      });
+      list.hidden = false;
+      this.dom.serpMonitorLocation?.setAttribute("aria-expanded", "true");
+    };
+    if (!client?.id && !this.seoHost) {
+      paint([]);
+      return;
+    }
+    try {
+      const qs = new URLSearchParams({
+        action: "locations",
+        proyecto_id: client?.id || "",
+        host: this.seoHost || "",
+        q: query,
+      });
+      const data = await this.motorRequest(`./api/compile_growth_plan.php?${qs}`, {
+        headers: { Accept: "application/json" },
+      });
+      paint(data.matches || []);
+    } catch {
+      paint([]);
+    }
+  }
+
+  async handleSerpMonitorSubmit(e) {
+    e.preventDefault();
+    const host = this.seoHost;
+    if (!host || this.serpMonitorBusy) return;
+    const keyword = (this.dom.serpMonitorKeyword?.value || "").trim().replace(/\s+/g, " ");
+    if (keyword.length < 2) {
+      this.showToast("Ingresa una keyword de al menos 2 caracteres.");
+      this.dom.serpMonitorKeyword?.focus();
+      return;
+    }
+    const rawLoc = (this.dom.serpMonitorLocation?.value || "").trim();
+    const locationName = rawLoc.replace(/\s*,\s*/g, ",");
+    let locationCode = Number(this.dom.serpMonitorLocationCode?.value || 0);
+    if (!locationName) {
+      locationCode = 0;
+    } else if (/^chile$/i.test(locationName)) {
+      locationCode = 2152;
+    }
+    this.serpMonitorBusy = true;
+    this.syncSerpMonitorForm(this.auditData.get(host));
+    try {
+      const storeData = SeoStore.get(host) || {};
+      const sitemapUrl = this.dom.gscSitemapUrl?.value.trim() || storeData?.diagnostics?.sitemapUrl || "";
+      const pages = this.dom.gscPages?.value
+        ? GscModule.parsePages(this.dom.gscPages.value)
+        : (storeData?.pages || []).filter((p) => p.label && p.label !== p.url).map((p) => ({ url: p.url, label: p.label }));
+      const ga4Property = this.dom.gscGa4Property?.value.trim() || storeData?.ga4Property || "";
+      await GscModule.saveConfig({
+        host,
+        sitemapUrl,
+        pages,
+        ga4Property,
+        seoKeyword: keyword,
+        locationCode,
+        locationName: /^chile$/i.test(locationName) ? "Chile" : locationName,
+      });
+      if (storeData && typeof storeData === "object") {
+        storeData.seoKeyword = keyword;
+        storeData.locationCode = locationCode;
+        storeData.locationName = /^chile$/i.test(locationName) ? "Chile" : locationName;
+        SeoStore.set(host, storeData);
+      }
+      if (this.dom.gscSeoKeyword) this.dom.gscSeoKeyword.value = keyword;
+      if (this.dom.gscLocationCode) this.dom.gscLocationCode.value = locationCode ? String(locationCode) : "";
+      if (this.dom.gscLocationName) this.dom.gscLocationName.value = /^chile$/i.test(locationName) ? "Chile" : locationName;
+      if (this.dom.gscLocationQuery) this.dom.gscLocationQuery.value = /^chile$/i.test(locationName) ? "Chile" : locationName;
+
+      const nextStatus = await SeoAuditModule.serpSync(host, this.githubRepoForHost(host), this.auditFocus);
+      if (host === this.seoHost && nextStatus?.ok) {
+        this.auditData.set(host, nextStatus);
+        this.renderEvidence();
+        this.renderAutoHealth();
+        this.paintSourceBar();
+        if (this.apiInspectorOpen && this.apiInspectorSource === "serp") {
+          this.paintApiInspector("serp");
+        }
+      }
+      if (nextStatus?.serpError) {
+        this.showToast(nextStatus.serpError, 4500);
+      } else {
+        this.showToast(`SERP medido para «${keyword}»`);
+      }
+    } catch (err) {
+      this.showToast(err.message || "No se pudo medir la keyword", 4200);
+    } finally {
+      this.serpMonitorBusy = false;
+      this.syncSerpMonitorForm(this.auditData.get(host));
+    }
   }
 
   renderSerpBoard(packs) {
@@ -6727,7 +7021,7 @@ class AppController {
     if (!packs.length) {
       const empty = document.createElement("p");
       empty.className = "signal-empty";
-      empty.textContent = "La keyword sale de Search Console al actualizar el plan: primero la oportunidad, si no la query no-marca con más impresiones.";
+      empty.textContent = "Define una keyword y ubicación arriba o sincroniza el sitio para medir el Top 5 orgánico, AI Overview y People Also Ask.";
       root.appendChild(empty);
       return;
     }
@@ -6735,18 +7029,31 @@ class AppController {
       const card = document.createElement("article");
       card.className = "serp-card";
       const title = document.createElement("h3");
-      title.textContent = `${pack.keyword || "Keyword"}${pack.locationLabel ? ` · ${pack.locationLabel}` : ""}`;
+      const locDisplay = pack.locationName || pack.locationLabel || "";
+      title.textContent = `${pack.keyword || "Keyword"}${locDisplay ? ` · ${locDisplay}` : ""}`;
       const meta = document.createElement("p");
       meta.className = "kw__meta";
-      const pos = pack.position ? `#${pack.position}` : "sin ranking";
+      const pos = pack.position ? `#${pack.position}` : ">10 (fuera del top 10)";
       const cited = pack.aiOverview?.cited ? "citado en AI Overview" : pack.aiOverview?.present ? "AI Overview sin cita" : "sin AI Overview";
       meta.textContent = `${pos} · ${pack.localPack ? "Local Pack" : "sin Local Pack"} · ${cited}`;
       card.append(title, meta);
-      if (pack.aiOverview?.excerpt) {
+      const cleanQuote = AppController.cleanAiExcerpt(pack.aiOverview?.excerpt || "", 360);
+      if (cleanQuote) {
         const quote = document.createElement("p");
         quote.className = "serp-card__quote";
-        quote.textContent = pack.aiOverview.excerpt;
+        quote.textContent = cleanQuote;
         card.appendChild(quote);
+      }
+      const rows = Array.isArray(pack.rows) ? pack.rows : [];
+      const oursRow = rows.find((r) => r?.role === "ours");
+      if (oursRow && (oursRow.h1 || oursRow.words != null)) {
+        const ownMeta = document.createElement("p");
+        ownMeta.className = "serp-card__ours-meta";
+        const parts = [];
+        if (oursRow.h1) parts.push(`Tu H1: ${oursRow.h1}`);
+        if (oursRow.words != null) parts.push(`Palabras en tu página: ${GscModule.fmt(oursRow.words)}`);
+        ownMeta.textContent = parts.join(" · ");
+        card.appendChild(ownMeta);
       }
       if (pack.peopleAlsoAsk?.length) {
         const list = document.createElement("ul");
@@ -6758,22 +7065,54 @@ class AppController {
         });
         card.appendChild(list);
       }
-      if (pack.rows?.length) {
+      if (rows.length) {
+        const wrap = document.createElement("div");
+        wrap.className = "seo-table-wrap";
         const table = document.createElement("table");
         table.className = "seo-table";
-        table.innerHTML = "<thead><tr><th></th><th>Pos.</th><th>Title</th><th>H1</th><th>Palabras</th><th>On-page</th></tr></thead>";
+        table.innerHTML = "<thead><tr><th>Pos.</th><th>Dominio</th><th>Title</th><th>Descripción (Snippet)</th></tr></thead>";
         const body = document.createElement("tbody");
-        pack.rows.forEach((row) => {
+        rows.forEach((row) => {
           const tr = document.createElement("tr");
-          [row.role || "", row.rank ?? "—", row.title || "—", row.h1 || "—", row.words ?? "—", row.onpage_score ?? "—"].forEach((text) => {
-            const td = document.createElement("td");
-            td.textContent = String(text);
-            tr.appendChild(td);
-          });
+          const isOurs = row.role === "ours";
+          if (isOurs) tr.className = "is-ours";
+
+          const posTd = document.createElement("td");
+          posTd.textContent = row.rankLabel || (row.rank != null ? `#${row.rank}` : (isOurs ? ">10" : "—"));
+
+          const domTd = document.createElement("td");
+          const domLabel = row.domain || this.seoHost || "—";
+          if (row.url) {
+            const link = document.createElement("a");
+            link.href = row.url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.className = "serp-domain-link";
+            link.textContent = domLabel;
+            domTd.appendChild(link);
+          } else {
+            domTd.textContent = domLabel;
+          }
+          if (isOurs) {
+            const badge = document.createElement("span");
+            badge.className = "seo-tag is-good";
+            badge.textContent = "Tú";
+            domTd.append(" ", badge);
+          }
+
+          const titleTd = document.createElement("td");
+          titleTd.textContent = row.title || "—";
+
+          const snipTd = document.createElement("td");
+          snipTd.className = "serp-snippet";
+          snipTd.textContent = AppController.clipSnippet(row.description || "", 120) || "—";
+
+          tr.append(posTd, domTd, titleTd, snipTd);
           body.appendChild(tr);
         });
         table.appendChild(body);
-        card.appendChild(table);
+        wrap.appendChild(table);
+        card.appendChild(wrap);
       }
       root.appendChild(card);
     });
@@ -6918,6 +7257,7 @@ class AppController {
     clearTimeout(this.hostCityTimer);
     if (query.length < 2 || /^\d+$/.test(query)) {
       if (this.dom.gscLocationList) this.dom.gscLocationList.hidden = true;
+      input.setAttribute("aria-expanded", "false");
       return;
     }
     this.hostCityTimer = setTimeout(() => this.searchHostCities(query), 220);
@@ -6930,23 +7270,33 @@ class AppController {
     const paint = (matches) => {
       if (!list || seq !== this.hostCitySeq) return;
       list.replaceChildren();
-      const chile = /chile/i.test(query) || !matches.length;
-      const rows = chile ? [{ location_code: 2152, label: "Chile" }, ...matches] : matches;
+      const rows = matches.length
+        ? matches
+        : (/chile/i.test(query) ? [{ location_code: 2152, location_name: "Chile", label: "Chile" }] : []);
+      if (!rows.length) {
+        list.hidden = true;
+        this.dom.gscLocationQuery?.setAttribute("aria-expanded", "false");
+        return;
+      }
       rows.forEach((match) => {
         const item = document.createElement("li");
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.textContent = match.label || match.location_name || String(match.location_code);
+        const canonical = match.location_name || match.label || String(match.location_code);
+        btn.textContent = canonical;
         btn.addEventListener("mousedown", (e) => {
           e.preventDefault();
           this.dom.gscLocationCode.value = String(match.location_code || "");
-          this.dom.gscLocationQuery.value = btn.textContent;
+          if (this.dom.gscLocationName) this.dom.gscLocationName.value = canonical;
+          this.dom.gscLocationQuery.value = canonical;
+          this.dom.gscLocationQuery.setAttribute("aria-expanded", "false");
           list.hidden = true;
         });
         item.appendChild(btn);
         list.appendChild(item);
       });
       list.hidden = false;
+      this.dom.gscLocationQuery?.setAttribute("aria-expanded", "true");
     };
     if (!client?.id && !this.seoHost) {
       paint([]);
@@ -7285,13 +7635,16 @@ class AppController {
     this.dom.gscSitemapUrl.value = data?.diagnostics?.sitemapUrl || "";
     if (this.dom.gscGa4Property) this.dom.gscGa4Property.value = data?.ga4Property || "";
     const boardHost = this.auditData.get(this.seoHost)?.board?.host || {};
+    const serpLoc = this.auditData.get(this.seoHost)?.serpLocation || {};
     const keyword = data?.seoKeyword ?? boardHost.seoKeyword ?? "";
     const location = data?.locationCode ?? boardHost.locationCode ?? "";
+    const locationName = data?.locationName ?? boardHost.locationName ?? serpLoc.configuredName ?? "";
     if (this.dom.gscSeoKeyword) this.dom.gscSeoKeyword.value = keyword;
     if (this.dom.gscLocationCode && document.activeElement !== this.dom.gscLocationQuery) {
       this.dom.gscLocationCode.value = location ? String(location) : "";
+      if (this.dom.gscLocationName) this.dom.gscLocationName.value = locationName || "";
       if (this.dom.gscLocationQuery && !this.dom.gscLocationQuery.value) {
-        this.dom.gscLocationQuery.value = Number(location) === 2152 ? "Chile" : (location ? String(location) : "");
+        this.dom.gscLocationQuery.value = locationName || (Number(location) === 2152 ? "Chile" : (location ? String(location) : ""));
       }
     }
     const manual = (data?.pages || []).filter((p) => p.label && p.label !== p.url);
@@ -7557,13 +7910,19 @@ class AppController {
   async handleGscConfig(e) {
     e.preventDefault();
     if (!this.seoHost) return;
+    const rawQuery = (this.dom.gscLocationQuery?.value || "").trim();
+    const typedName = /^\d+$/.test(rawQuery) ? "" : rawQuery.replace(/\s*,\s*/g, ",");
+    const locationName = rawQuery === "" ? "" : (this.dom.gscLocationName?.value.trim() || typedName);
+    let locationCode = rawQuery === "" ? 0 : Number(this.dom.gscLocationCode?.value || 0);
+    if (/^chile$/i.test(locationName)) locationCode = 2152;
     try {
       await GscModule.saveConfig({
         host: this.seoHost,
         sitemapUrl: this.dom.gscSitemapUrl.value.trim(),
         pages: GscModule.parsePages(this.dom.gscPages.value),
         ga4Property: this.dom.gscGa4Property.value.trim(),
-        locationCode: Number(this.dom.gscLocationCode?.value || 0),
+        locationCode,
+        locationName: /^chile$/i.test(locationName) ? "Chile" : locationName,
       });
       this.showToast("Configuración guardada");
       await this.loadSeoHost(this.seoHost, true);

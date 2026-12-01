@@ -121,6 +121,80 @@ final class DataForSeoService
     }
 
     /**
+     * Normaliza el location_name de DataForSEO ("Ovalle, Coquimbo Region, Chile" -> "Ovalle,Coquimbo Region,Chile").
+     */
+    public static function normalizeLocationName(string $name): string
+    {
+        $name = trim(preg_replace('/\s+/u', ' ', $name) ?? $name);
+        if ($name === '') {
+            return '';
+        }
+        $parts = array_values(array_filter(array_map('trim', explode(',', $name)), static fn (string $p): bool => $p !== ''));
+        return implode(',', $parts);
+    }
+
+    /**
+     * Resuelve ubicación por location_name exacto de DataForSEO o por location_code.
+     *
+     * @return array{location_code: int, location_name: string, location_type: string, label: string, chargedUsd: float}
+     */
+    public function resolveLocation(string $projectId, int $code = 0, string $locationName = ''): array
+    {
+        $projectId = $this->assertProject($projectId);
+        $normName = self::normalizeLocationName($locationName);
+        if ($normName !== '') {
+            if ($this->fold($normName) === 'chile' || $code === 2152) {
+                return [
+                    'location_code' => 2152,
+                    'location_name' => 'Chile',
+                    'location_type' => 'Country',
+                    'label' => 'Chile',
+                    'chargedUsd' => 0.0,
+                ];
+            }
+            $cached = $this->readLocations();
+            if ($cached === null && $code <= 0 && !str_contains($normName, ',')) {
+                $pack = $this->ensureLocations($projectId, true);
+                $cached = $pack['list'];
+            }
+            if (is_array($cached)) {
+                $parents = $this->parentMap($cached);
+                $targetFold = gscAscii($normName);
+                foreach ($cached as $row) {
+                    $rowName = (string) ($row['location_name'] ?? '');
+                    $rowCode = (int) ($row['location_code'] ?? 0);
+                    if (($code > 0 && $rowCode === $code) || gscAscii($rowName) === $targetFold) {
+                        return [
+                            'location_code' => $rowCode,
+                            'location_name' => $rowName,
+                            'location_type' => (string) ($row['location_type'] ?? ''),
+                            'label' => $this->locationLabel($row, $parents),
+                            'chargedUsd' => 0.0,
+                        ];
+                    }
+                }
+            }
+            return [
+                'location_code' => max(0, $code),
+                'location_name' => $normName,
+                'location_type' => str_contains($normName, ',') ? 'City' : 'Custom',
+                'label' => $normName,
+                'chargedUsd' => 0.0,
+            ];
+        }
+        if ($code > 0) {
+            return $this->requireLocation($projectId, $code);
+        }
+        return [
+            'location_code' => 2152,
+            'location_name' => 'Chile',
+            'location_type' => 'Country',
+            'label' => 'Chile',
+            'chargedUsd' => 0.0,
+        ];
+    }
+
+    /**
      * Detecta la comuna o ciudad chilena desde una dirección de Google Business Profile.
      *
      * @return array{location_code: int, location_name: string, location_type: string, label: string}|null
@@ -173,32 +247,43 @@ final class DataForSeoService
     /**
      * @return array<string, mixed>
      */
-    public function serp(string $projectId, string $domain, string $keyword, int $locationCode, bool $force): array
+    public function serp(string $projectId, string $domain, string $keyword, int $locationCode, bool $force, string $locationName = ''): array
     {
         $projectId = $this->assertProject($projectId);
         $domain = $this->hostOf($domain);
         $keyword = trim($keyword);
-        if ($domain === '' || $keyword === '' || $locationCode <= 0) {
-            throw new InvalidArgumentException('Faltan dominio, keyword o ciudad para el SERP.');
+        $normLocationName = self::normalizeLocationName($locationName);
+        if ($domain === '' || $keyword === '' || ($locationCode <= 0 && $normLocationName === '')) {
+            throw new InvalidArgumentException('Faltan dominio, keyword o ubicación para el SERP.');
         }
-        $file = $this->projectDir($projectId) . '/serp-' . $this->hash($projectId, $domain, $this->fold($keyword), (string) $locationCode) . '.json';
-        return $this->withLock($this->projectDir($projectId) . '/run.lock', function () use ($file, $force, $projectId, $domain, $keyword, $locationCode): array {
+        $locKey = $locationCode > 0 ? (string) $locationCode : 'name:' . $this->fold($normLocationName);
+        $file = $this->projectDir($projectId) . '/serp-' . $this->hash($projectId, $domain, $this->fold($keyword), $locKey) . '.json';
+        return $this->withLock($this->projectDir($projectId) . '/run.lock', function () use ($file, $force, $projectId, $domain, $keyword, $locationCode, $normLocationName): array {
             if (!$force) {
                 $cached = $this->freshCache($file);
                 if ($cached !== null) {
-                    return ['fromCache' => true, 'chargedUsd' => 0.0, 'fetchedAt' => (int) $cached['fetchedAt']] + $cached['result'];
+                    $cachedResult = $cached['result'];
+                    if (is_array($cachedResult['ai_overview'] ?? null) && isset($cachedResult['ai_overview']['excerpt'])) {
+                        $cachedResult['ai_overview']['excerpt'] = self::cleanAiExcerpt((string) $cachedResult['ai_overview']['excerpt']);
+                    }
+                    return ['fromCache' => true, 'chargedUsd' => 0.0, 'fetchedAt' => (int) $cached['fetchedAt']] + $cachedResult;
                 }
             }
-            $live = $this->call('POST', '/serp/google/organic/live/advanced', [[
+            $taskPayload = [
                 'keyword' => $keyword,
-                'location_code' => $locationCode,
                 'language_code' => 'es',
                 'device' => 'mobile',
                 'depth' => 10,
                 'calculate_rectangles' => false,
                 'load_async_ai_overview' => false,
                 // Omitir people_also_ask_click_depth: DataForSEO solo acepta 1..4 y rechaza 0 con 40501.
-            ]], $projectId, 70);
+            ];
+            if ($normLocationName !== '') {
+                $taskPayload['location_name'] = $normLocationName;
+            } else {
+                $taskPayload['location_code'] = $locationCode;
+            }
+            $live = $this->call('POST', '/serp/google/organic/live/advanced', [$taskPayload], $projectId, 70);
             $this->assertTop($live['data'], $live['http']);
             $task = $this->firstTask($live['data']);
             if (!$this->taskOk($task)) {
@@ -276,7 +361,7 @@ final class DataForSeoService
         $items = is_array($result['items'] ?? null) ? $result['items'] : [];
         $organic = [];
         $local = false;
-        $ai = ['present' => false, 'excerpt' => ''];
+        $ai = ['present' => false, 'excerpt' => '', 'cited' => false];
         $paa = [];
 
         $itemTypes = is_array($result['item_types'] ?? null) ? $result['item_types'] : [];
@@ -300,7 +385,12 @@ final class DataForSeoService
             }
             if ($type === 'ai_overview') {
                 $ai['present'] = true;
-                $ai['excerpt'] = self::aiExcerpt($item);
+                if ($domain !== '' && self::aiContainsDomain($item, $domain)) {
+                    $ai['cited'] = true;
+                }
+                if ($ai['excerpt'] === '') {
+                    $ai['excerpt'] = self::aiExcerpt($item);
+                }
             }
             if ($type === 'people_also_ask') {
                 foreach (self::paaQuestions($item) as $question) {
@@ -343,9 +433,10 @@ final class DataForSeoService
                 $our = $row;
                 continue;
             }
-            if (!$row['ours'] && count($rivals) < 3) {
+            if (!$row['ours'] && count($rivals) < 5) {
                 $rivals[] = [
                     'rank' => $row['rank'],
+                    'domain' => $row['domain'],
                     'url' => $row['url'],
                     'title' => $row['title'],
                     'description' => $row['description'],
@@ -366,7 +457,7 @@ final class DataForSeoService
             'our' => $our,
             'leader' => $organic[0] ?? null,
             'competitors' => $rivals,
-            'organic_top' => array_slice($organic, 0, 4),
+            'organic_top' => array_slice($organic, 0, 10),
         ];
     }
 
@@ -446,6 +537,70 @@ final class DataForSeoService
         return $page;
     }
 
+    /** Limpia etiquetas internas, citas Markdown y truncamientos rotos del extracto de AI Overview. */
+    public static function cleanAiExcerpt(string $text, int $maxLen = 400): string
+    {
+        $text = trim($text);
+        if ($text === '') {
+            return '';
+        }
+        // Quitar marcadores internos de resaltado con o sin comillas invertidas.
+        $text = preg_replace('/`?\[(?:Inicio|Fin)\s+del?\s+resaltado\]`?/iu', '', $text) ?? $text;
+        $text = preg_replace('/`?\[(?:Start|End)\s+of\s+highlight\]`?/iu', '', $text) ?? $text;
+        // Quitar referencias de citas completas [[1]](https://...) o [1](https://...) y truncadas al final.
+        $text = preg_replace('/\[\[?\d+(?:\s*,\s*\d+)*\]?\]\([^)]*\)/u', '', $text) ?? $text;
+        $text = preg_replace('/\[\[?\d+(?:\s*,\s*\d+)*\]?\]\([^\)]*$/u', '', $text) ?? $text;
+        // Quitar citas numéricas sueltas [[1]] o [1] y cierres rotos tipo [[1.
+        $text = preg_replace('/\[\[\d+(?:\s*,\s*\d+)*\]\]|\[\d+(?:\s*,\s*\d+)*\]/u', '', $text) ?? $text;
+        $text = preg_replace('/\[\[?\d*$/u', '', $text) ?? $text;
+        // Conservar solo el texto visible de enlaces Markdown [texto](url) (completos o cortados al final).
+        $text = preg_replace('/\[([^\]]+)\]\([^)]*\)/u', '$1', $text) ?? $text;
+        $text = preg_replace('/\[([^\]]+)\]\([^\)]*$/u', '$1', $text) ?? $text;
+        // Eliminar backticks sueltos, énfasis Markdown y URLs o corchetes rotos al cierre.
+        $text = str_replace('`', '', $text);
+        $text = preg_replace('/\*\*|__/u', '', $text) ?? $text;
+        $text = preg_replace('/\s*https?:\/\/\S*$/iu', '', $text) ?? $text;
+        $text = preg_replace('/\s*\[[^\]]*$/u', '', $text) ?? $text;
+        $text = preg_replace('/\s+([,.;:!?])/u', '$1', $text) ?? $text;
+        $text = trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+
+        if ($text === '' || $maxLen <= 0) {
+            return '';
+        }
+        $len = function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
+        if ($len <= $maxLen) {
+            return $text;
+        }
+        $cut = ersClip($text, max(1, $maxLen - 1));
+        $spacePos = function_exists('mb_strrpos') ? mb_strrpos($cut, ' ', 0, 'UTF-8') : strrpos($cut, ' ');
+        if (is_int($spacePos) && $spacePos >= (int) floor($maxLen * 0.6)) {
+            $cut = ersClip($cut, $spacePos);
+        }
+        $cut = rtrim($cut, " \t\n\r\0\x0B,;:([{-");
+        return $cut !== '' ? $cut . '…' : '';
+    }
+
+    /** @param array<string, mixed> $node */
+    private static function aiContainsDomain(array $node, string $domain, int $depth = 0): bool
+    {
+        if ($domain === '' || $depth > 5) {
+            return false;
+        }
+        foreach ($node as $key => $value) {
+            if (is_string($value)) {
+                $lower = strtolower($value);
+                if (str_contains($lower, $domain)) {
+                    return true;
+                }
+                continue;
+            }
+            if (is_array($value) && self::aiContainsDomain($value, $domain, $depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @param array<string, mixed> $item */
     private static function aiExcerpt(array $item): string
     {
@@ -463,8 +618,7 @@ final class DataForSeoService
             }
             $text = implode(' ', $bits);
         }
-        $text = preg_replace('/\s+/', ' ', $text) ?? $text;
-        return ersClip(trim($text), 400);
+        return self::cleanAiExcerpt($text, 400);
     }
 
     /** @param array<string, mixed> $item @return array<int, string> */
@@ -921,18 +1075,33 @@ final class DataForSeoService
     private function filterLocations(array $list, string $query): array
     {
         $needle = gscAscii($query);
-        if (strlen($needle) < 2) {
+        $needleNorm = preg_replace('/\s*,\s*/', ',', $needle) ?? $needle;
+        if (strlen($needleNorm) < 2) {
             return [];
         }
         $parents = $this->parentMap($list);
         $hits = [];
+        if (str_contains('chile', $needleNorm) || str_contains($needleNorm, 'chile')) {
+            $hits[] = [
+                'score' => $needleNorm === 'chile' ? 0 : 2,
+                'typeScore' => $needleNorm === 'chile' ? -1 : 2,
+                'len' => 5,
+                'row' => [
+                    'location_code' => 2152,
+                    'location_name' => 'Chile',
+                    'location_type' => 'Country',
+                    'label' => 'Chile',
+                ],
+            ];
+        }
         foreach ($list as $row) {
             $type = strtolower((string) ($row['location_type'] ?? ''));
             if ($type === 'country') {
                 continue;
             }
             $folded = gscAscii((string) $row['location_name']);
-            $pos = strpos($folded, $needle);
+            $foldedNorm = preg_replace('/\s*,\s*/', ',', $folded) ?? $folded;
+            $pos = strpos($foldedNorm, $needleNorm);
             if ($pos === false) {
                 continue;
             }
@@ -940,7 +1109,7 @@ final class DataForSeoService
             $hits[] = [
                 'score' => $pos === 0 ? 0 : 1,
                 'typeScore' => $typeScore,
-                'len' => strlen($folded),
+                'len' => strlen($foldedNorm),
                 'row' => [
                     'location_code' => (int) $row['location_code'],
                     'location_name' => (string) $row['location_name'],

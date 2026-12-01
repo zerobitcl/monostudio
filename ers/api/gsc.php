@@ -439,6 +439,10 @@ function gscHostEntry(array $entry): array
             ? ersClip(trim((string) ($entry['seoKeyword'] ?? '')), 120)
             : substr(trim((string) ($entry['seoKeyword'] ?? '')), 0, 120),
         'locationCode' => max(0, (int) ($entry['locationCode'] ?? 0)),
+        'locationName' => (static function (string $loc): string {
+            $loc = trim(preg_replace('/\s*,\s*/', ',', preg_replace('/\s+/u', ' ', $loc) ?? $loc) ?? $loc);
+            return function_exists('ersClip') ? ersClip($loc, 140) : substr($loc, 0, 140);
+        })((string) ($entry['locationName'] ?? '')),
     ];
 }
 
@@ -2552,6 +2556,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'config') {
         'locationCode' => array_key_exists('locationCode', $input)
             ? (int) $input['locationCode']
             : (int) ($prev['locationCode'] ?? 0),
+        'locationName' => array_key_exists('locationName', $input)
+            ? (string) $input['locationName']
+            : (string) ($prev['locationName'] ?? ''),
     ]);
     $config['hosts'][$host] = $next;
 
@@ -2798,6 +2805,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'site' || $action === '
             $cached['placeQuery'] = (string) ($override['placeQuery'] ?? '');
             $cached['seoKeyword'] = ersClip(trim((string) ($override['seoKeyword'] ?? '')), 120);
             $cached['locationCode'] = max(0, (int) ($override['locationCode'] ?? 0));
+            $cached['locationName'] = (string) ($override['locationName'] ?? '');
             // Señales locales desde caché GBP (sin red).
             if (function_exists('gscMergeLocalSignals')) {
                 $cached['signals'] = gscMergeLocalSignals($dataDir, $host, is_array($cached['signals'] ?? null) ? $cached['signals'] : []);
@@ -2822,6 +2830,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'site' || $action === '
             $cached['placeQuery'] = (string) ($override['placeQuery'] ?? '');
             $cached['seoKeyword'] = ersClip(trim((string) ($override['seoKeyword'] ?? '')), 120);
             $cached['locationCode'] = max(0, (int) ($override['locationCode'] ?? 0));
+            $cached['locationName'] = (string) ($override['locationName'] ?? '');
             if (function_exists('gscMergeLocalSignals')) {
                 $cached['signals'] = gscMergeLocalSignals($dataDir, $host, is_array($cached['signals'] ?? null) ? $cached['signals'] : []);
             }
@@ -3284,6 +3293,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($action === 'site' || $action === '
             'placeQuery' => (string) ($override['placeQuery'] ?? ''),
             'seoKeyword' => ersClip(trim((string) ($override['seoKeyword'] ?? '')), 120),
             'locationCode' => max(0, (int) ($override['locationCode'] ?? 0)),
+            'locationName' => (string) ($override['locationName'] ?? ''),
         ];
         gscWriteJson($hostCacheFile, $payload);
         gscJson($payload);

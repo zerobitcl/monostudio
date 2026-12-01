@@ -2750,6 +2750,80 @@ a.module-nav__btn {
   margin-left: 6px;
 }
 
+/* ---------- Competencia e IA: Monitor local + Top 5 SERP ---------- */
+.canvas .serp-monitor {
+  background: #FFFFFF;
+  border: 1px solid #E2E8E0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.canvas .serp-monitor .field code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #F1F5F3;
+  color: #0F241D;
+}
+
+.canvas .serp-monitor__presets small {
+  color: var(--text-secondary);
+}
+
+.canvas .serp-card__ours-meta {
+  display: inline-block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  color: #065F46;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.canvas .serp-card .seo-table tr.is-ours td,
+.api-inspector__table tr.is-ours td {
+  background: #ECFDF5;
+  color: #0F241D;
+  font-weight: 500;
+}
+
+.canvas .serp-domain-link,
+.api-inspector__table .serp-domain-link {
+  color: #0F241D;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(15, 36, 29, 0.28);
+}
+
+.canvas .serp-domain-link:hover,
+.api-inspector__table .serp-domain-link:hover {
+  color: var(--accent-primary);
+}
+
+.canvas .serp-snippet,
+.api-inspector__table .serp-snippet {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.canvas .motor__suggest {
+  background: #FFFFFF;
+  border: 1px solid #D5E0DB;
+  box-shadow: 0 12px 28px rgba(15, 36, 29, 0.14);
+}
+
+.canvas .motor__suggest button {
+  color: var(--text-primary);
+}
+
+.canvas .motor__suggest button:hover,
+.canvas .motor__suggest button:focus-visible {
+  background: #ECFDF5;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1025,65 +1025,123 @@ function reportIntelBlock(array $dossier, string $lang): string
     $host = (string) ($dossier['host'] ?? '');
     $our = is_array($pack['our'] ?? null) ? $pack['our'] : [];
     $compRows = is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [];
-    $scoreByHost = [];
-    $wordsByHost = [];
     $oursRow = null;
+    $rivalRows = [];
+    $seenRivals = [];
     foreach ($compRows as $cRow) {
         if (!is_array($cRow)) {
             continue;
         }
         if (($cRow['role'] ?? '') === 'ours') {
             $oursRow = $cRow;
+            continue;
         }
-        $cHost = reportHostLabel((string) ($cRow['url'] ?? ($cRow['domain'] ?? '')));
-        if ($cHost !== '') {
-            if (isset($cRow['onpage_score']) && is_numeric($cRow['onpage_score'])) {
-                $scoreByHost[$cHost] = (string) round((float) $cRow['onpage_score'], 1);
-            }
-            if (isset($cRow['words']) && is_numeric($cRow['words'])) {
-                $wordsByHost[$cHost] = (string) (int) $cRow['words'];
-            }
+        $cUrl = trim((string) ($cRow['url'] ?? ''));
+        $cDom = reportHostLabel($cUrl !== '' ? $cUrl : (string) ($cRow['domain'] ?? ''));
+        if ($cDom === '' || ($host !== '' && $cDom === $host) || isset($seenRivals[$cDom])) {
+            continue;
         }
+        $seenRivals[$cDom] = true;
+        $rivalRows[] = [
+            'rank' => is_numeric($cRow['rank'] ?? null) ? (int) $cRow['rank'] : null,
+            'domain' => $cDom,
+            'url' => $cUrl !== '' ? $cUrl : ('https://' . $cDom . '/'),
+            'title' => trim((string) ($cRow['title'] ?? '')),
+            'description' => trim((string) ($cRow['description'] ?? '')),
+        ];
     }
-    $clientTitle = trim((string) ($our['title'] ?? ($oursRow['title'] ?? ($oursRow['h1'] ?? ''))));
-    $clientScore = isset($oursRow['onpage_score']) && is_numeric($oursRow['onpage_score'])
-        ? (string) round((float) $oursRow['onpage_score'], 1)
-        : (isset($pack['comparison']['own_score']) && is_numeric($pack['comparison']['own_score']) ? (string) round((float) $pack['comparison']['own_score'], 1) : '—');
-    $clientWords = isset($oursRow['words']) && is_numeric($oursRow['words']) ? (string) (int) $oursRow['words'] : '—';
-    $colScore = ['es' => 'On-Page', 'en' => 'On-Page', 'pt' => 'On-Page'][$lang] ?? 'On-Page';
-    $colWords = ['es' => 'Palabras', 'en' => 'Words', 'pt' => 'Palavras'][$lang] ?? 'Palabras';
+    foreach (is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [] as $rival) {
+        if (!is_array($rival) || count($rivalRows) >= 5) {
+            continue;
+        }
+        $rUrl = trim((string) ($rival['url'] ?? ''));
+        $rDom = reportHostLabel($rUrl !== '' ? $rUrl : (string) ($rival['domain'] ?? ''));
+        if ($rDom === '' || ($host !== '' && $rDom === $host) || isset($seenRivals[$rDom])) {
+            continue;
+        }
+        $seenRivals[$rDom] = true;
+        $rivalRows[] = [
+            'rank' => is_numeric($rival['rank'] ?? null) ? (int) $rival['rank'] : null,
+            'domain' => $rDom,
+            'url' => $rUrl !== '' ? $rUrl : ('https://' . $rDom . '/'),
+            'title' => trim((string) ($rival['title'] ?? '')),
+            'description' => trim((string) ($rival['description'] ?? '')),
+        ];
+    }
+    usort($rivalRows, static fn (array $a, array $b): int => ((int) ($a['rank'] ?? 999)) <=> ((int) ($b['rank'] ?? 999)));
+    $rivalRows = array_slice($rivalRows, 0, 5);
 
-    $rows = '<tr><td><strong>' . reportE($host !== '' ? $host : (string) ($copy['client'] ?? '')) . '</strong><small>'
-        . reportE((string) ($copy['client'] ?? '')) . '</small></td><td>' . reportE($posText) . '</td><td>'
-        . reportE($clientTitle !== '' ? $clientTitle : '—') . '</td><td>' . reportE($clientScore) . '</td><td>' . reportE($clientWords) . '</td></tr>';
-    $rivals = is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [];
-    foreach (array_slice($rivals, 0, 5) as $rival) {
-        if (!is_array($rival)) {
-            continue;
-        }
-        $url = trim((string) ($rival['url'] ?? ''));
-        $domain = reportHostLabel($url !== '' ? $url : (string) ($rival['domain'] ?? ''));
-        if ($domain === '' || ($host !== '' && $domain === $host)) {
-            continue;
-        }
-        $rank = is_numeric($rival['rank'] ?? null) ? (string) (int) $rival['rank'] : '—';
-        $focus = trim((string) ($rival['title'] ?? ''));
-        if ($focus === '') {
-            $focus = trim((string) ($rival['description'] ?? ''));
-        }
-        $rows .= '<tr><td><strong>' . reportE($domain) . '</strong></td><td>' . reportE($rank) . '</td><td>'
-            . reportE($focus !== '' ? $focus : '—') . '</td><td>'
-            . reportE($scoreByHost[$domain] ?? '—') . '</td><td>'
-            . reportE($wordsByHost[$domain] ?? '—') . '</td></tr>';
+    $ourPosNum = is_numeric($position) ? (int) $position : null;
+    $clientRankLabel = ($ourPosNum !== null && $ourPosNum >= 1 && $ourPosNum <= 10) ? '#' . $ourPosNum : '>10';
+    $clientTitle = trim((string) ($our['title'] ?? ($oursRow['title'] ?? '')));
+    $clientDesc = trim((string) ($our['description'] ?? ($oursRow['description'] ?? '')));
+    $clientUrl = trim((string) ($our['url'] ?? ($oursRow['url'] ?? ($host !== '' ? 'https://' . $host . '/' : ''))));
+    $clientH1 = trim((string) ($oursRow['h1'] ?? ''));
+    $clientWords = isset($oursRow['words']) && is_numeric($oursRow['words']) ? (string) (int) $oursRow['words'] : '';
+
+    $colSnippet = ['es' => 'Descripción (Snippet)', 'en' => 'Description (Snippet)', 'pt' => 'Descrição (Snippet)'][$lang] ?? 'Descripción (Snippet)';
+    $orderedRows = [];
+    foreach ($rivalRows as $rv) {
+        $orderedRows[] = ['ours' => false] + $rv;
     }
-    $table = '<table class="ops serp"><thead><tr><th>' . reportE((string) ($copy['domain'] ?? ''))
-        . '</th><th>' . reportE((string) ($copy['place'] ?? '')) . '</th><th>'
-        . reportE((string) ($copy['focus'] ?? '')) . '</th><th>' . reportE($colScore) . '</th><th>' . reportE($colWords) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
+    $oursEntry = [
+        'ours' => true,
+        'rank' => $ourPosNum,
+        'rankLabel' => $clientRankLabel,
+        'domain' => $host !== '' ? $host : (string) ($copy['client'] ?? ''),
+        'url' => $clientUrl,
+        'title' => $clientTitle,
+        'description' => $clientDesc,
+    ];
+    if ($ourPosNum !== null && $ourPosNum >= 1 && $ourPosNum <= 5) {
+        $orderedRows[] = $oursEntry;
+        usort($orderedRows, static fn (array $a, array $b): int => ((int) ($a['rank'] ?? 999)) <=> ((int) ($b['rank'] ?? 999)));
+    } else {
+        $orderedRows[] = $oursEntry;
+    }
+
+    $rows = '';
+    foreach ($orderedRows as $entry) {
+        $rankCell = $entry['ours']
+            ? (string) $entry['rankLabel']
+            : (is_numeric($entry['rank'] ?? null) ? '#' . (int) $entry['rank'] : '—');
+        $domCell = '<strong>' . reportE((string) $entry['domain']) . '</strong>'
+            . ($entry['ours'] ? '<small>' . reportE((string) ($copy['client'] ?? '')) . '</small>' : '');
+        $titleCell = trim((string) ($entry['title'] ?? ''));
+        $snipCell = ersClip(trim((string) ($entry['description'] ?? '')), 120);
+        $trClass = $entry['ours'] ? ' class="is-ours"' : '';
+        $rows .= '<tr' . $trClass . '><td>' . reportE($rankCell) . '</td><td>' . $domCell . '</td><td>'
+            . reportE($titleCell !== '' ? $titleCell : '—') . '</td><td>'
+            . reportE($snipCell !== '' ? $snipCell : '—') . '</td></tr>';
+    }
+    $table = '<table class="ops serp"><thead><tr><th>' . reportE((string) ($copy['place'] ?? ''))
+        . '</th><th>' . reportE((string) ($copy['domain'] ?? '')) . '</th><th>'
+        . reportE((string) ($copy['focus'] ?? '')) . '</th><th>' . reportE($colSnippet) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
 
     $extra = '';
-    if (!empty($aio['present']) && trim((string) ($aio['excerpt'] ?? '')) !== '') {
+    if ($clientH1 !== '' || $clientWords !== '') {
+        $ownMetaBits = [];
+        if ($clientH1 !== '') {
+            $ownMetaBits[] = 'H1: ' . $clientH1;
+        }
+        if ($clientWords !== '') {
+            $ownMetaBits[] = $clientWords . ' palabras';
+        }
+        $extra .= '<p class="muted" style="margin:8px 0 0">' . reportE(implode(' · ', $ownMetaBits)) . '</p>';
+    }
+    $rawExcerpt = trim((string) ($aio['excerpt'] ?? ''));
+    if (!class_exists('DataForSeoService')) {
+        $dfsFile = dirname(__DIR__) . '/services/DataForSeoService.php';
+        if (is_file($dfsFile)) {
+            require_once $dfsFile;
+        }
+    }
+    if (class_exists('DataForSeoService')) {
+        $rawExcerpt = DataForSeoService::cleanAiExcerpt($rawExcerpt, 280);
+    }
+    if (!empty($aio['present']) && $rawExcerpt !== '') {
         $aiLabel = ['es' => 'Extracto AI Overview: ', 'en' => 'AI Overview excerpt: ', 'pt' => 'Resumo AI Overview: '][$lang] ?? 'Extracto AI Overview: ';
-        $extra .= '<p class="muted" style="margin:8px 0 0">' . reportE($aiLabel . ersClip((string) $aio['excerpt'], 260)) . '</p>';
+        $extra .= '<p class="muted" style="margin:8px 0 0">' . reportE($aiLabel . $rawExcerpt) . '</p>';
     }
     $paaList = [];
     foreach (array_slice(is_array($pack['peopleAlsoAsk'] ?? null) ? $pack['peopleAlsoAsk'] : [], 0, 4) as $qItem) {

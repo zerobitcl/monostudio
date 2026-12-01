@@ -5895,7 +5895,51 @@ html.is-lite .cash-chart {
 }
 
 .serp-card__quote { margin: 8px 0; color: var(--txt-secondary, #b7ab9c); }
+.serp-card__ours-meta {
+  margin: 6px 0 8px;
+  font-size: 0.8rem;
+  color: var(--neon-blue);
+}
 .serp-card__paa { margin: 8px 0 0; padding-left: 18px; }
+.serp-card .seo-table-wrap { margin-top: 10px; }
+.serp-card .seo-table tr.is-ours td,
+.api-inspector__table tr.is-ours td {
+  background: rgba(16, 185, 129, 0.08);
+  font-weight: 500;
+}
+.serp-domain-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.25);
+  text-underline-offset: 2px;
+}
+.serp-domain-link:hover { color: var(--neon-blue); }
+.serp-snippet { color: var(--txt-secondary, #b7ab9c); font-size: 0.82rem; }
+.serp-monitor {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 225, 181, 0.16);
+}
+.serp-monitor__fields {
+  display: grid;
+  gap: 10px;
+  align-items: end;
+}
+.serp-monitor__presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.serp-monitor__presets small { color: var(--txt-dim); font-size: 0.74rem; }
+.api-inspector__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
 .decant-list, .finding-catalog { display: grid; gap: 8px; list-style: none; padding: 0; }
 .decant-list li, .finding-catalog li { display: grid; gap: 4px; }
 .finding-catalog li.is-done { opacity: 0.55; }
@@ -5904,4 +5948,5 @@ html.is-lite .cash-chart {
 
 @media (min-width: 800px) {
   .page-cards { grid-template-columns: 1fr 1fr; }
+  .serp-monitor__fields { grid-template-columns: 1fr 1.15fr auto; }
 }

@@ -398,85 +398,128 @@ function ersGrowthGa4(string $dataDir, string $host, string $url): array
 /** @param array<string, mixed> $serp @param array<int, array<string, mixed>> $pages @param array<string, mixed>|null $local @return array<string, mixed> */
 function ersGrowthComparison(string $url, array $serp, array $pages, ?array $local = null): array
 {
-    $byUrl = [];
-    foreach ($pages as $page) {
-        if (!is_array($page)) {
-            continue;
+    $host = gscSanitizeHost($url);
+    $rivalsRaw = [];
+    foreach (is_array($serp['competitors'] ?? null) ? $serp['competitors'] : [] as $rival) {
+        if (is_array($rival)) {
+            $rivalsRaw[] = $rival;
         }
-        $byUrl[ersGrowthNormUrl((string) ($page['url'] ?? ''))] = $page;
     }
-    $rows = [];
-    $push = static function (string $role, ?int $rank, string $pageUrl, ?array $serpRow) use (&$rows, $byUrl, $local): void {
-        if ($role === 'ours') {
-            $title = trim((string) ($local['title'] ?? ''));
-            if ($title === '') {
-                $title = (string) ($serpRow['title'] ?? '');
+    if (count($rivalsRaw) < 5 && is_array($serp['organic_top'] ?? null)) {
+        $seen = [];
+        foreach ($rivalsRaw as $existing) {
+            $seen[ersGrowthNormUrl((string) ($existing['url'] ?? ''))] = true;
+        }
+        foreach ($serp['organic_top'] as $cand) {
+            if (!is_array($cand)) {
+                continue;
             }
-            $rows[] = [
-                'role' => 'ours',
-                'rank' => $rank,
-                'url' => $pageUrl,
-                'onpage_score' => null,
-                'title' => $title,
-                'h1' => (string) ($local['h1'] ?? ''),
-                'words' => isset($local['words']) ? (int) $local['words'] : null,
-                'schema' => is_array($local['schema'] ?? null) ? $local['schema'] : [],
-                'errors' => ['HTML propio'],
-                'page' => null,
-            ];
-            return;
+            $candUrl = trim((string) ($cand['url'] ?? ''));
+            $candDom = gscSanitizeHost($candUrl !== '' ? $candUrl : (string) ($cand['domain'] ?? ''));
+            if ($candUrl === '' || ($host !== '' && $candDom === $host) || ersGrowthSameUrl($candUrl, $url)) {
+                continue;
+            }
+            $norm = ersGrowthNormUrl($candUrl);
+            if (isset($seen[$norm])) {
+                continue;
+            }
+            $seen[$norm] = true;
+            $rivalsRaw[] = $cand;
+            if (count($rivalsRaw) >= 5) {
+                break;
+            }
         }
-        $page = $byUrl[ersGrowthNormUrl($pageUrl)] ?? null;
-        $h1 = '';
-        if (is_array($page) && is_array($page['h1'] ?? null) && isset($page['h1'][0])) {
-            $h1 = (string) $page['h1'][0];
-        }
-        $rows[] = [
-            'role' => $role,
-            'rank' => $rank,
-            'url' => $pageUrl,
-            'onpage_score' => is_array($page) ? ($page['onpage_score'] ?? null) : null,
-            'title' => is_array($page) && ($page['title'] ?? '') !== ''
-                ? $page['title']
-                : (string) ($serpRow['title'] ?? ''),
-            'h1' => $h1,
-            'words' => is_array($page) ? (int) ($page['plain_text_word_count'] ?? 0) : null,
-            'schema' => is_array($page) && is_array($page['schema'] ?? null) ? $page['schema'] : [],
-            'errors' => is_array($page) && is_array($page['errors'] ?? null)
-                ? $page['errors']
-                : ['Sin auditoría On-Page'],
-            'page' => $page,
-        ];
-    };
-    $push('ours', isset($serp['position']) ? (is_int($serp['position']) ? $serp['position'] : null) : null, $url, is_array($serp['our'] ?? null) ? $serp['our'] : null);
-    foreach ($serp['competitors'] ?? [] as $rival) {
-        if (!is_array($rival)) {
-            continue;
-        }
+    }
+
+    $rivalRows = [];
+    foreach ($rivalsRaw as $rival) {
         $rivalUrl = trim((string) ($rival['url'] ?? ''));
         if ($rivalUrl === '' || ersGrowthSameUrl($rivalUrl, $url)) {
             continue;
         }
-        $push('rival', (int) ($rival['rank'] ?? 0), $rivalUrl, $rival);
-    }
-    $scores = [];
-    foreach ($rows as $row) {
-        if ($row['role'] === 'rival' && is_numeric($row['onpage_score'])) {
-            $scores[] = (float) $row['onpage_score'];
+        $rivalDomain = trim((string) ($rival['domain'] ?? ''));
+        if ($rivalDomain === '') {
+            $rivalDomain = gscSanitizeHost($rivalUrl);
         }
-    }
-    $own = null;
-    foreach ($rows as $row) {
-        if ($row['role'] === 'ours') {
-            $own = $row['onpage_score'];
+        if ($host !== '' && $rivalDomain === $host) {
+            continue;
+        }
+        $rank = isset($rival['rank']) && is_numeric($rival['rank']) ? (int) $rival['rank'] : null;
+        $rivalRows[] = [
+            'role' => 'rival',
+            'rank' => $rank,
+            'rank_label' => $rank !== null && $rank > 0 ? '#' . $rank : '—',
+            'domain' => $rivalDomain,
+            'url' => $rivalUrl,
+            'title' => trim((string) ($rival['title'] ?? '')),
+            'description' => trim((string) ($rival['description'] ?? '')),
+            'onpage_score' => null,
+            'h1' => '',
+            'words' => null,
+            'schema' => [],
+            'errors' => [],
+        ];
+        if (count($rivalRows) >= 5) {
             break;
         }
     }
+
+    usort($rivalRows, static fn (array $a, array $b): int => ((int) ($a['rank'] ?? 999)) <=> ((int) ($b['rank'] ?? 999)));
+
+    $ourSerp = is_array($serp['our'] ?? null) ? $serp['our'] : null;
+    $ourPos = isset($serp['position']) && is_numeric($serp['position']) ? (int) $serp['position'] : null;
+    if ($ourPos === null && is_array($ourSerp) && isset($ourSerp['rank']) && is_numeric($ourSerp['rank'])) {
+        $candRank = (int) $ourSerp['rank'];
+        if ($candRank >= 1 && $candRank <= 10) {
+            $ourPos = $candRank;
+        }
+    }
+    $ourTitle = trim((string) ($ourSerp['title'] ?? ''));
+    if ($ourTitle === '') {
+        $ourTitle = trim((string) ($local['title'] ?? ''));
+    }
+    $ourDesc = trim((string) ($ourSerp['description'] ?? ''));
+    if ($ourDesc === '') {
+        $ourDesc = trim((string) ($local['meta'] ?? ''));
+    }
+    $oursRow = [
+        'role' => 'ours',
+        'rank' => $ourPos,
+        'rank_label' => $ourPos !== null && $ourPos <= 10 ? '#' . $ourPos : '>10',
+        'domain' => $host,
+        'url' => $ourSerp['url'] ?? $url,
+        'title' => $ourTitle,
+        'description' => $ourDesc,
+        'onpage_score' => null,
+        'h1' => (string) ($local['h1'] ?? ''),
+        'words' => isset($local['words']) ? (int) $local['words'] : null,
+        'schema' => is_array($local['schema'] ?? null) ? $local['schema'] : [],
+        'errors' => ['HTML propio'],
+    ];
+
+    $rows = [];
+    if ($ourPos !== null && $ourPos >= 1 && $ourPos <= 5) {
+        $rows = $rivalRows;
+        $rows[] = $oursRow;
+        usort($rows, static function (array $a, array $b): int {
+            $ra = (int) ($a['rank'] ?? 999);
+            $rb = (int) ($b['rank'] ?? 999);
+            if ($ra !== $rb) {
+                return $ra <=> $rb;
+            }
+            return ($a['role'] === 'ours' ? 0 : 1) <=> ($b['role'] === 'ours' ? 0 : 1);
+        });
+    } else {
+        // Si nuestro sitio está fuera del Top 5 (6..10 o >10), siempre va al final debajo del Top 5.
+        $rows = $rivalRows;
+        $rows[] = $oursRow;
+    }
+
     return [
         'rows' => $rows,
-        'own_score' => $own,
-        'top3_avg_score' => $scores !== [] ? round(array_sum($scores) / count($scores), 1) : null,
-        'pages' => $pages,
+        'own_score' => null,
+        'top3_avg_score' => null,
+        'pages' => [],
     ];
 }
 
@@ -619,17 +662,11 @@ TXT;
 /** @return array<string, mixed> */
 function ersGrowthPublicSerp(array $serp): array
 {
-    foreach (['our', 'leader'] as $key) {
-        if (!is_array($serp[$key] ?? null)) {
-            continue;
-        }
-        unset($serp[$key]['description']);
-    }
     return $serp;
 }
 
 /**
- * Una llamada SERP por pareja keyword+ciudad. On-Page solo de rivales.
+ * Una sola llamada SERP por pareja keyword+ubicación. No dispara On-Page de rivales para ahorrar saldo.
  *
  * @param list<array<string, mixed>> $jobs
  * @param array<string, array<string, mixed>> $localByUrl
@@ -645,15 +682,16 @@ function ersGrowthProbe(DataForSeoService $service, string $projectId, string $h
         $url = trim((string) ($job['url'] ?? ''));
         $keyword = trim(preg_replace('/\s+/', ' ', (string) ($job['keyword'] ?? '')) ?? '');
         $code = (int) ($job['location_code'] ?? 0);
-        if ($url === '' || $keyword === '' || $code <= 0) {
+        $locName = DataForSeoService::normalizeLocationName((string) ($job['location_name'] ?? ''));
+        if ($url === '' || $keyword === '' || ($code <= 0 && $locName === '')) {
             continue;
         }
-        $key = ersGrowthFold($keyword) . '|' . $code;
+        $key = ersGrowthFold($keyword) . '|' . ($locName !== '' ? ersGrowthFold($locName) : (string) $code);
         if (!isset($groups[$key])) {
             $groups[$key] = [
                 'keyword' => $keyword,
                 'location_code' => $code,
-                'location_name' => (string) ($job['location_name'] ?? ''),
+                'location_name' => $locName,
                 'location_label' => (string) ($job['location_label'] ?? ''),
                 'urls' => [],
             ];
@@ -667,40 +705,17 @@ function ersGrowthProbe(DataForSeoService $service, string $projectId, string $h
         $code = (int) $group['location_code'];
         $name = (string) $group['location_name'];
         $label = (string) $group['location_label'];
-        if ($code !== DOSSIER_SERP_CHILE) {
-            $place = $service->requireLocation($projectId, $code);
-            $name = (string) $place['location_name'];
-            $label = (string) $place['label'];
-        } else {
-            $name = $name !== '' ? $name : 'Chile';
-            $label = $label !== '' ? $label : 'Chile';
-        }
+        $place = $service->resolveLocation($projectId, $code, $name);
+        $code = (int) ($place['location_code'] ?? $code);
+        $name = (string) ($place['location_name'] ?? $name);
+        $label = (string) ($place['label'] ?? ($label !== '' ? $label : $name));
         if ($labelOut === '') {
             $labelOut = $label;
         }
-        $serp = $service->serp($projectId, $host, (string) $group['keyword'], $code, $force);
-        $rivals = [];
-        foreach ($serp['competitors'] ?? [] as $rival) {
-            if (!is_array($rival)) {
-                continue;
-            }
-            $rivalUrl = trim((string) ($rival['url'] ?? ''));
-            if ($rivalUrl === '' || gscSanitizeHost($rivalUrl) === $host) {
-                continue;
-            }
-            $rivals[] = $rivalUrl;
-            if (count($rivals) >= 3) {
-                break;
-            }
-        }
-        $pages = [];
-        if ($rivals !== []) {
-            $onpage = $service->onpage($projectId, $rivals, $force);
-            $pages = is_array($onpage['pages'] ?? null) ? $onpage['pages'] : [];
-        }
+        $serp = $service->serp($projectId, $host, (string) $group['keyword'], $code, $force, $name);
         foreach ($group['urls'] as $pageUrl) {
             $local = is_array($localByUrl[$pageUrl] ?? null) ? $localByUrl[$pageUrl] : [];
-            $comparison = ersGrowthComparison($pageUrl, $serp, $pages, $local);
+            $comparison = ersGrowthComparison($pageUrl, $serp, [], $local);
             $byUrl[$pageUrl] = [
                 'keyword' => (string) $group['keyword'],
                 'locationCode' => $code,
@@ -708,18 +723,16 @@ function ersGrowthProbe(DataForSeoService $service, string $projectId, string $h
                 'locationLabel' => $label,
                 'position' => $serp['position'] ?? null,
                 'localPack' => !empty($serp['local_pack']),
-                'aiOverview' => is_array($serp['ai_overview'] ?? null) ? $serp['ai_overview'] : ['present' => false, 'excerpt' => ''],
+                'aiOverview' => is_array($serp['ai_overview'] ?? null) ? $serp['ai_overview'] : ['present' => false, 'excerpt' => '', 'cited' => false],
                 'peopleAlsoAsk' => array_values(array_slice(is_array($serp['people_also_ask'] ?? null) ? $serp['people_also_ask'] : [], 0, 8)),
                 'competitors' => is_array($serp['competitors'] ?? null) ? $serp['competitors'] : [],
+                'organicTop' => is_array($serp['organic_top'] ?? null) ? $serp['organic_top'] : [],
                 'our' => $serp['our'] ?? null,
                 'leader' => $serp['leader'] ?? null,
                 'comparison' => [
                     'own_score' => $comparison['own_score'],
                     'top3_avg_score' => $comparison['top3_avg_score'],
-                    'rows' => array_map(static function (array $row): array {
-                        unset($row['page']);
-                        return $row;
-                    }, $comparison['rows']),
+                    'rows' => $comparison['rows'],
                 ],
                 'fromCache' => !empty($serp['fromCache']),
             ];
@@ -735,6 +748,7 @@ function ersGrowthLocalSnapshot(string $dataDir, string $host, string $url): arr
     $row = $dom['pages'][dossierNormPath($url)] ?? [];
     return [
         'title' => (string) ($row['title'] ?? ''),
+        'meta' => (string) ($row['meta'] ?? ''),
         'h1' => (string) ($row['h1'] ?? ''),
         'words' => (int) ($row['mainWordCount'] ?? $row['wordCount'] ?? 0),
         'schema' => is_array($row['schemas'] ?? null) ? $row['schemas'] : [],
@@ -756,8 +770,10 @@ function ersGrowthRun(DataForSeoService $service, string $dataDir, array $input)
         throw new InvalidArgumentException('La keyword tiene que tener entre 2 y 120 caracteres.');
     }
     $locationCode = (int) ($input['location_code'] ?? 0);
+    $locationName = DataForSeoService::normalizeLocationName((string) ($input['location_name'] ?? ''));
     $force = !empty($input['force']);
-    $key = hash('sha256', $projectId . "\n" . ersGrowthNormUrl($url) . "\n" . ersGrowthFold($keyword) . "\n" . $locationCode);
+    $locKey = $locationName !== '' ? ersGrowthFold($locationName) : (string) $locationCode;
+    $key = hash('sha256', $projectId . "\n" . ersGrowthNormUrl($url) . "\n" . ersGrowthFold($keyword) . "\n" . $locKey);
     $existing = ersGrowthReadPlan($dataDir, $projectId, $host);
     if (
         !$force
@@ -793,6 +809,7 @@ function ersGrowthRun(DataForSeoService $service, string $dataDir, array $input)
             'url' => $url,
             'keyword' => $keyword,
             'location_code' => $locationCode,
+            'location_name' => $locationName,
         ]], $force, [
             $url => ersGrowthLocalSnapshot($dataDir, $host, $url),
         ]);

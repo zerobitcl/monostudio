@@ -27,6 +27,7 @@ require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/dossier.php';
 require_once __DIR__ . '/findings.php';
 require_once __DIR__ . '/radiografia.php';
+require_once dirname(__DIR__) . '/services/DataForSeoService.php';
 
 const SEO_AUDIT_DOM_BATCH = 18;
 const SEO_AUDIT_DOM_BUDGET = 42;
@@ -1551,7 +1552,7 @@ function seoAuditSerpStamp(string $dataDir, string $host): string
     return $fetched . ':' . $signature;
 }
 
-/** Una ficha SERP por keyword+ciudad. El pack ya viene deduplicado en la sonda. */
+/** Una ficha SERP por keyword+ubicación. El pack ya viene deduplicado en la sonda. */
 function seoAuditSerpPacks(array $dossier): array
 {
     $out = [];
@@ -1568,7 +1569,8 @@ function seoAuditSerpPacks(array $dossier): array
             if ($keyword === '') {
                 continue;
             }
-            $key = strtolower($keyword) . '|' . (int) ($serp['locationCode'] ?? 0);
+            $locKey = strtolower(trim((string) ($serp['locationName'] ?? ''))) ?: (string) (int) ($serp['locationCode'] ?? 0);
+            $key = strtolower($keyword) . '|' . $locKey;
             if (isset($seen[$key])) {
                 continue;
             }
@@ -1587,7 +1589,8 @@ function seoAuditSerpPacks(array $dossier): array
         if ($keyword === '') {
             continue;
         }
-        $key = strtolower($keyword) . '|' . (int) ($serp['locationCode'] ?? 0);
+        $locKey = strtolower(trim((string) ($serp['locationName'] ?? ''))) ?: (string) (int) ($serp['locationCode'] ?? 0);
+        $key = strtolower($keyword) . '|' . $locKey;
         if (isset($seen[$key])) {
             continue;
         }
@@ -1618,6 +1621,9 @@ function seoAuditPaaQuestions(array $dossier): array
 
 function seoAuditSerpCited(array $dossier, array $serp): bool
 {
+    if (!empty($serp['aiOverview']['cited'])) {
+        return true;
+    }
     $excerpt = gscAscii((string) ($serp['aiOverview']['excerpt'] ?? ''));
     if ($excerpt === '') {
         return false;
@@ -1634,6 +1640,141 @@ function seoAuditSerpCited(array $dossier, array $serp): bool
         }
     }
     return false;
+}
+
+/**
+ * Normaliza filas de competencia (Top 5 orgánicos reales + fila propia ours).
+ * Mantiene H1 y conteo de palabras únicamente en ours y respeta >10 al final cuando está fuera del Top 5.
+ *
+ * @return list<array<string, mixed>>
+ */
+function seoAuditSerpRows(array $dossier, array $pack): array
+{
+    $host = gscSanitizeHost((string) ($dossier['host'] ?? ''));
+    $path = (string) ($pack['path'] ?? '/');
+    $domRow = is_array($dossier['dom'][$path] ?? null)
+        ? $dossier['dom'][$path]
+        : (is_array($dossier['dom']['/'] ?? null) ? $dossier['dom']['/'] : []);
+
+    $compRows = is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [];
+    $oursExisting = null;
+    $rivalsMap = [];
+    $pushRival = static function (array $item) use (&$rivalsMap, $host): void {
+        $rUrl = trim((string) ($item['url'] ?? ''));
+        $rDom = trim((string) ($item['domain'] ?? ''));
+        if ($rDom === '' && $rUrl !== '') {
+            $rDom = gscSanitizeHost($rUrl);
+        }
+        $rDom = preg_replace('/^www\./i', '', strtolower($rDom)) ?? strtolower($rDom);
+        if ($rDom === '' || ($host !== '' && $rDom === $host)) {
+            return;
+        }
+        $rank = isset($item['rank']) && is_numeric($item['rank']) ? (int) $item['rank'] : null;
+        $key = $rUrl !== '' ? strtolower($rUrl) : ($rDom . '|' . ($rank ?? 0));
+        if (!isset($rivalsMap[$key])) {
+            $rivalsMap[$key] = [
+                'role' => 'rival',
+                'rank' => $rank,
+                'rankLabel' => ($rank !== null && $rank > 0) ? '#' . $rank : '—',
+                'domain' => $rDom,
+                'url' => $rUrl !== '' ? $rUrl : ('https://' . $rDom . '/'),
+                'title' => ersClip(trim((string) ($item['title'] ?? '')), 140),
+                'description' => ersClip(trim(preg_replace('/\s+/u', ' ', (string) ($item['description'] ?? '')) ?? ''), 160),
+                'h1' => '',
+                'words' => null,
+            ];
+        } else {
+            if ($rivalsMap[$key]['description'] === '' && !empty($item['description'])) {
+                $rivalsMap[$key]['description'] = ersClip(trim(preg_replace('/\s+/u', ' ', (string) $item['description']) ?? ''), 160);
+            }
+            if ($rivalsMap[$key]['title'] === '' && !empty($item['title'])) {
+                $rivalsMap[$key]['title'] = ersClip(trim((string) $item['title']), 140);
+            }
+        }
+    };
+
+    foreach ($compRows as $r) {
+        if (!is_array($r)) {
+            continue;
+        }
+        if (($r['role'] ?? '') === 'ours' && $oursExisting === null) {
+            $oursExisting = $r;
+        } elseif (($r['role'] ?? '') === 'rival') {
+            $pushRival($r);
+        }
+    }
+    foreach (is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [] as $rv) {
+        if (is_array($rv)) {
+            $pushRival($rv);
+        }
+    }
+    foreach (is_array($pack['organicTop'] ?? null) ? $pack['organicTop'] : (is_array($pack['organic_top'] ?? null) ? $pack['organic_top'] : []) as $org) {
+        if (!is_array($org)) {
+            continue;
+        }
+        if (!empty($org['ours'])) {
+            continue;
+        }
+        $pushRival($org);
+    }
+
+    $rivals = array_values($rivalsMap);
+    usort($rivals, static fn (array $a, array $b): int => ((int) ($a['rank'] ?? 999)) <=> ((int) ($b['rank'] ?? 999)));
+    $rivals = array_slice($rivals, 0, 5);
+
+    $ourPack = is_array($pack['our'] ?? null) ? $pack['our'] : [];
+    $ourPos = isset($pack['position']) && is_numeric($pack['position']) ? (int) $pack['position'] : null;
+    if ($ourPos === null && isset($oursExisting['rank']) && is_numeric($oursExisting['rank'])) {
+        $cand = (int) $oursExisting['rank'];
+        if ($cand >= 1 && $cand <= 10) {
+            $ourPos = $cand;
+        }
+    }
+    if ($ourPos === null && isset($ourPack['rank']) && is_numeric($ourPack['rank'])) {
+        $cand = (int) $ourPack['rank'];
+        if ($cand >= 1 && $cand <= 10) {
+            $ourPos = $cand;
+        }
+    }
+    $ourUrl = trim((string) ($ourPack['url'] ?? ($oursExisting['url'] ?? ($host !== '' ? 'https://' . $host . $path : ''))));
+    $ourTitle = trim((string) ($ourPack['title'] ?? ($oursExisting['title'] ?? ($domRow['title'] ?? ''))));
+    $ourDesc = trim((string) ($ourPack['description'] ?? ($oursExisting['description'] ?? ($domRow['meta'] ?? ''))));
+    $ourH1 = trim((string) ($oursExisting['h1'] ?? ($domRow['h1'] ?? '')));
+    $ourWords = isset($oursExisting['words']) && is_numeric($oursExisting['words'])
+        ? (int) $oursExisting['words']
+        : (isset($domRow['mainWordCount']) || isset($domRow['wordCount'])
+            ? (int) ($domRow['mainWordCount'] ?? $domRow['wordCount'] ?? 0)
+            : null);
+
+    $oursRow = [
+        'role' => 'ours',
+        'rank' => $ourPos,
+        'rankLabel' => ($ourPos !== null && $ourPos >= 1 && $ourPos <= 10) ? '#' . $ourPos : '>10',
+        'domain' => $host !== '' ? $host : gscSanitizeHost($ourUrl),
+        'url' => $ourUrl,
+        'title' => ersClip($ourTitle, 140),
+        'description' => ersClip(preg_replace('/\s+/u', ' ', $ourDesc) ?? $ourDesc, 160),
+        'h1' => ersClip($ourH1, 100),
+        'words' => $ourWords,
+    ];
+
+    if ($ourPos !== null && $ourPos >= 1 && $ourPos <= 5) {
+        $out = $rivals;
+        $out[] = $oursRow;
+        usort($out, static function (array $a, array $b): int {
+            $ra = (int) ($a['rank'] ?? 999);
+            $rb = (int) ($b['rank'] ?? 999);
+            if ($ra !== $rb) {
+                return $ra <=> $rb;
+            }
+            return ($a['role'] === 'ours' ? 0 : 1) <=> ($b['role'] === 'ours' ? 0 : 1);
+        });
+        return $out;
+    }
+
+    $out = $rivals;
+    $out[] = $oursRow;
+    return $out;
 }
 
 function seoAuditSerpBrief(array $dossier): string
@@ -1661,22 +1802,20 @@ function seoAuditSerpBrief(array $dossier): string
             . ' · Local Pack ' . (!empty($serp['localPack']) ? 'sí' : 'no')
             . ' · AI Overview ' . ($present ? 'sí' : 'no')
             . ($present ? ' · cita al cliente ' . (seoAuditSerpCited($dossier, $serp) ? 'sí' : 'no') : '');
-        if ($present && trim((string) ($aio['excerpt'] ?? '')) !== '') {
-            $lines[] = '  extracto: ' . ersClip((string) $aio['excerpt'], 220);
+        $cleanExcerpt = DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 240);
+        if ($present && $cleanExcerpt !== '') {
+            $lines[] = '  extracto: ' . $cleanExcerpt;
         }
         if ($paa !== []) {
             $lines[] = '  PAA: ' . implode(' | ', array_slice($paa, 0, 8));
         }
-        $rows = is_array($serp['comparison']['rows'] ?? null) ? $serp['comparison']['rows'] : [];
+        $rows = seoAuditSerpRows($dossier, $serp);
         $ours = null;
         $rivals = [];
         foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
             if (($row['role'] ?? '') === 'ours' && $ours === null) {
                 $ours = $row;
-            } elseif (($row['role'] ?? '') === 'rival' && count($rivals) < 3) {
+            } elseif (($row['role'] ?? '') === 'rival' && count($rivals) < 5) {
                 $rivals[] = $row;
             }
         }
@@ -1685,11 +1824,10 @@ function seoAuditSerpBrief(array $dossier): string
                 . (int) ($ours['words'] ?? 0) . ' palabras';
         }
         foreach ($rivals as $rival) {
-            $score = $rival['onpage_score'] ?? null;
             $lines[] = '  top: pos ' . (int) ($rival['rank'] ?? 0)
-                . ' · score ' . ($score === null ? '—' : (string) $score)
+                . ' · ' . (string) ($rival['domain'] ?? '')
                 . ' · ' . ersClip((string) ($rival['title'] ?? ''), 90)
-                . ' · ' . (int) ($rival['words'] ?? 0) . ' palabras';
+                . (($rival['description'] ?? '') !== '' ? ' · ' . ersClip((string) $rival['description'], 120) : '');
         }
     }
     return implode("\n", $lines);
@@ -1712,32 +1850,31 @@ function seoAuditGapBlock(array $dossier): string
 {
     $packs = seoAuditSerpPacks($dossier);
     if ($packs === []) {
-        return 'Sin comparativa Top 3.';
+        return 'Sin comparativa Top 5.';
     }
     $lines = [];
     foreach (array_slice($packs, 0, 3) as $serp) {
-        $rows = is_array($serp['comparison']['rows'] ?? null) ? $serp['comparison']['rows'] : [];
+        $rows = seoAuditSerpRows($dossier, $serp);
         if ($rows === []) {
             continue;
         }
         $lines[] = '«' . (string) ($serp['keyword'] ?? '') . '»';
         foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
             $role = (string) ($row['role'] ?? '');
-            if ($role !== 'ours' && $role !== 'rival') {
+            if ($role === 'ours') {
+                $lines[] = '- nosotros (' . (string) ($row['rankLabel'] ?? '>10') . ')'
+                    . ' · palabras ' . (int) ($row['words'] ?? 0)
+                    . ' · h1 «' . ersClip((string) ($row['h1'] ?? ''), 80) . '»'
+                    . ' · title «' . ersClip((string) ($row['title'] ?? ''), 90) . '»';
                 continue;
             }
-            $score = $row['onpage_score'] ?? null;
-            $lines[] = '- ' . ($role === 'ours' ? 'nosotros' : 'rival ' . (int) ($row['rank'] ?? 0))
-                . ' · score ' . ($score === null ? '—' : (string) $score)
-                . ' · palabras ' . (int) ($row['words'] ?? 0)
-                . ' · h1 «' . ersClip((string) ($row['h1'] ?? ''), 80) . '»'
-                . ' · title «' . ersClip((string) ($row['title'] ?? ''), 90) . '»';
+            $lines[] = '- rival ' . (int) ($row['rank'] ?? 0)
+                . ' · ' . (string) ($row['domain'] ?? '')
+                . ' · title «' . ersClip((string) ($row['title'] ?? ''), 90) . '»'
+                . (($row['description'] ?? '') !== '' ? ' · snippet «' . ersClip((string) $row['description'], 120) . '»' : '');
         }
     }
-    return $lines === [] ? 'Sin filas de comparativa Top 3.' : implode("\n", $lines);
+    return $lines === [] ? 'Sin filas de comparativa Top 5.' : implode("\n", $lines);
 }
 
 function seoAuditRelevantPaths(array $repo, array $sprint, array $cards): array
@@ -2568,48 +2705,19 @@ function seoAuditUnifiedContext(array $dossier): array
         $cuts = [];
         foreach (array_slice($serpPacks, 0, 3) as $pack) {
             $aio = is_array($pack['aiOverview'] ?? null) ? $pack['aiOverview'] : [];
-            $compRows = is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [];
-            $competitorsRaw = is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [];
+            $rows = seoAuditSerpRows($dossier, $pack);
             $oursRow = null;
             $rivalRows = [];
-            foreach ($compRows as $r) {
-                if (!is_array($r)) {
-                    continue;
-                }
+            foreach ($rows as $r) {
                 if (($r['role'] ?? '') === 'ours' && $oursRow === null) {
                     $oursRow = $r;
-                } elseif (($r['role'] ?? '') === 'rival' && count($rivalRows) < 3) {
-                    $rUrl = trim((string) ($r['url'] ?? ''));
-                    $rDom = $rUrl !== '' ? gscSanitizeHost($rUrl) : '';
+                } elseif (($r['role'] ?? '') === 'rival' && count($rivalRows) < 5) {
                     $rivalRows[] = [
-                        'dominio' => $rDom !== '' ? $rDom : 'rival-' . (int) ($r['rank'] ?? (count($rivalRows) + 1)),
+                        'dominio' => (string) ($r['domain'] ?? ''),
                         'posicion' => $r['rank'] ?? null,
-                        'onpage_score' => $r['onpage_score'] ?? null,
-                        'palabras' => $r['words'] ?? null,
+                        'url' => (string) ($r['url'] ?? ''),
                         'title' => ersClip((string) ($r['title'] ?? ''), 100),
-                        'h1' => ersClip((string) ($r['h1'] ?? ''), 90),
-                        'schema' => array_slice(is_array($r['schema'] ?? null) ? $r['schema'] : [], 0, 5),
-                    ];
-                }
-            }
-            if ($rivalRows === [] && $competitorsRaw !== []) {
-                foreach (array_slice($competitorsRaw, 0, 3) as $rv) {
-                    if (!is_array($rv)) {
-                        continue;
-                    }
-                    $rUrl = trim((string) ($rv['url'] ?? ''));
-                    $rDom = $rUrl !== '' ? gscSanitizeHost($rUrl) : trim((string) ($rv['domain'] ?? ''));
-                    if ($rDom === '' || $rDom === $host) {
-                        continue;
-                    }
-                    $rivalRows[] = [
-                        'dominio' => $rDom,
-                        'posicion' => $rv['rank'] ?? null,
-                        'onpage_score' => null,
-                        'palabras' => null,
-                        'title' => ersClip((string) ($rv['title'] ?? ''), 100),
-                        'h1' => '',
-                        'schema' => [],
+                        'descripcion' => ersClip((string) ($r['description'] ?? ''), 120),
                     ];
                 }
             }
@@ -2629,16 +2737,14 @@ function seoAuditUnifiedContext(array $dossier): array
                 'ai_overview' => [
                     'presente' => !empty($aio['present']),
                     'cita_al_sitio' => seoAuditSerpCited($dossier, $pack),
-                    'extracto' => ersClip((string) ($aio['excerpt'] ?? ''), 200),
+                    'extracto' => DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 220),
                 ],
                 'people_also_ask' => $paa,
                 'onpage_propio' => [
-                    'score' => $pack['comparison']['own_score'] ?? ($oursRow['onpage_score'] ?? null),
-                    'top3_avg_score' => $pack['comparison']['top3_avg_score'] ?? null,
                     'palabras' => $oursRow['words'] ?? null,
                     'h1' => ersClip((string) ($oursRow['h1'] ?? ''), 90),
                 ],
-                'competidores_top3' => $rivalRows,
+                'competidores_top5' => $rivalRows,
             ];
         }
         $serpCtx = [
@@ -3449,24 +3555,7 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
         if ($keyword === '') {
             continue;
         }
-        $rows = [];
-        foreach (array_slice(is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [], 0, 4) as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $rowUrl = trim((string) ($row['url'] ?? ''));
-            $rowDomain = $rowUrl !== '' ? gscSanitizeHost($rowUrl) : trim((string) ($row['domain'] ?? ''));
-            $rows[] = [
-                'role' => (string) ($row['role'] ?? ''),
-                'rank' => $row['rank'] ?? null,
-                'domain' => $rowDomain,
-                'url' => $rowUrl,
-                'title' => ersClip((string) ($row['title'] ?? ''), 120),
-                'h1' => ersClip((string) ($row['h1'] ?? ''), 80),
-                'words' => $row['words'] ?? null,
-                'onpage_score' => $row['onpage_score'] ?? null,
-            ];
-        }
+        $rows = seoAuditSerpRows($dossier, $pack);
         $paa = [];
         foreach (array_slice(is_array($pack['peopleAlsoAsk'] ?? null) ? $pack['peopleAlsoAsk'] : [], 0, 8) as $question) {
             $text = trim(is_array($question) ? (string) ($question['question'] ?? $question['title'] ?? '') : (string) $question);
@@ -3478,12 +3567,13 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
         $serp[] = [
             'keyword' => $keyword,
             'locationLabel' => (string) (($pack['locationLabel'] ?? '') !== '' ? $pack['locationLabel'] : ($pack['locationName'] ?? '')),
+            'locationName' => (string) ($pack['locationName'] ?? ''),
             'locationCode' => (int) ($pack['locationCode'] ?? 0),
             'position' => $pack['position'] ?? null,
             'localPack' => !empty($pack['localPack']),
             'aiOverview' => [
                 'present' => !empty($aio['present']),
-                'excerpt' => ersClip((string) ($aio['excerpt'] ?? ''), 280),
+                'excerpt' => DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 320),
                 'cited' => seoAuditSerpCited($dossier, $pack),
             ],
             'peopleAlsoAsk' => $paa,
@@ -3583,6 +3673,7 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
         'host' => [
             'seoKeyword' => (string) ($prefs['seoKeyword'] ?? ''),
             'locationCode' => (int) ($prefs['locationCode'] ?? 0),
+            'locationName' => (string) ($prefs['locationName'] ?? ''),
         ],
         'repo' => [
             'slug' => (string) ($repo['slug'] ?? ''),
@@ -3658,8 +3749,10 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = '', str
     $serpConfigured = $dfsService->isConfigured();
     $serpError = dossierSerpError($dataDir, $serpFile, $host);
     $prefs = dossierHostPrefs($dataDir, $host);
+    $cfgCode = (int) ($prefs['locationCode'] ?? 0);
+    $cfgName = DataForSeoService::normalizeLocationName((string) ($prefs['locationName'] ?? ''));
     $autoLoc = null;
-    if ((int) ($prefs['locationCode'] ?? 0) <= 0) {
+    if ($cfgCode <= 0 && $cfgName === '') {
         $gbpAddr = trim((string) ($dossier['gbp']['formattedAddress'] ?? ''));
         if ($gbpAddr !== '' && $serpConfigured) {
             $pid = dossierProjectId($host);
@@ -3699,11 +3792,16 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = '', str
         'serpConfigured' => $serpConfigured,
         'serpError' => $serpError,
         'serpLocation' => [
-            'configuredCode' => (int) ($prefs['locationCode'] ?? 0),
+            'configuredCode' => $cfgCode,
+            'configuredName' => $cfgName,
             'autoCode' => (int) ($autoLoc['location_code'] ?? 0),
+            'autoName' => (string) ($autoLoc['location_name'] ?? ''),
             'autoLabel' => (string) ($autoLoc['label'] ?? ($serpFile['locationLabel'] ?? '')),
-            'effectiveCode' => (int) (($prefs['locationCode'] ?? 0) ?: ($autoLoc['location_code'] ?? 0) ?: ($serpFile['locationCode'] ?? DOSSIER_SERP_CHILE)),
-            'effectiveLabel' => (string) (($serpFile['locationLabel'] ?? '') ?: ($autoLoc['label'] ?? 'Chile')),
+            'effectiveCode' => (int) ($cfgCode ?: ($autoLoc['location_code'] ?? 0) ?: ($serpFile['locationCode'] ?? DOSSIER_SERP_CHILE)),
+            'effectiveName' => (string) ($cfgName !== '' ? $cfgName : (($serpFile['locationName'] ?? '') ?: ($autoLoc['location_name'] ?? 'Chile'))),
+            'effectiveLabel' => (string) ($cfgName !== ''
+                ? (($serpFile['locationName'] ?? '') === $cfgName && ($serpFile['locationLabel'] ?? '') !== '' ? $serpFile['locationLabel'] : $cfgName)
+                : (($serpFile['locationLabel'] ?? '') ?: ($autoLoc['label'] ?? 'Chile'))),
         ],
         'sitemap' => [
             'url' => $sitemapUrl,
@@ -3963,6 +4061,23 @@ try {
         seoAuditJson(seoAuditVerifyApplied($dataDir, $host));
     }
 
+    if ($action === 'serp-sync') {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            seoAuditJson(['error' => 'Método no permitido'], 405);
+        }
+        $input = seoAuditInput();
+        $host = gscSanitizeHost((string) ($input['host'] ?? ''));
+        if ($host === '') {
+            seoAuditJson(['error' => 'Indica el dominio del cliente'], 400);
+        }
+        $repo = (string) ($input['repo'] ?? '');
+        $focus = seoAuditNormalizeFocus((string) ($input['focus'] ?? 'integral'));
+        @set_time_limit(90);
+        dossierEnsureSerp($dataDir, $host, true, false);
+        seoAuditInvalidateDossier($dataDir, $host);
+        seoAuditJson(seoAuditStatus($dataDir, $host, $repo, $focus));
+    }
+
     if ($action === 'refresh-context') {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             seoAuditJson(['error' => 'Método no permitido'], 405);
@@ -3977,7 +4092,7 @@ try {
         seoAuditJson(seoAuditRefreshContext($dataDir, $host, $repo, $fresh));
     }
 
-    seoAuditJson(['error' => 'Acción no reconocida. Usá status, dom-batch, dom-touch, repo-scan, cursor-audit, radiografia, mark-applied, unmark-applied, verify-applied o refresh-context.'], 400);
+    seoAuditJson(['error' => 'Acción no reconocida. Usá status, dom-batch, dom-touch, repo-scan, cursor-audit, radiografia, mark-applied, unmark-applied, verify-applied, serp-sync o refresh-context.'], 400);
 } catch (Throwable $e) {
     seoAuditJson(['error' => $e->getMessage()], 500);
 }
