@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Encuesta de funcionamiento del tribunal</title>
-  <link rel="stylesheet" href="encuesta.css?v=20261126c">
+  <link rel="stylesheet" href="encuesta.css?v=20261201a">
 </head>
 <body>
   <header class="mast">
@@ -16,6 +16,17 @@
     <p class="kicker">Funcionamiento del tribunal</p>
     <h1>Registra aquí tus inquietudes, necesidades y sugerencias para tu cargo, para un mejor funcionamiento del tribunal y para un mejor servicio a usuarios</h1>
     <p class="lead">Tu RUT abre lo que ya guardaste. Puedes seguir después, agregar o quitar, y volver a guardar.</p>
+
+    <section class="progress" id="progress" aria-live="polite" hidden>
+      <div class="progress__head">
+        <span class="progress__label">Participación del equipo</span>
+        <strong class="progress__value" id="progressValue">0%</strong>
+      </div>
+      <div class="progress__track" role="progressbar" aria-valuemin="0" aria-valuemax="11" aria-valuenow="0" id="progressBar">
+        <span class="progress__fill" id="progressFill"></span>
+      </div>
+      <p class="progress__meta" id="progressMeta"></p>
+    </section>
 
     <form id="survey" novalidate>
       <label class="field">
@@ -53,6 +64,6 @@
       <p class="note" id="note" hidden></p>
     </form>
   </main>
-  <script src="encuesta.js?v=20261126d" defer></script>
+  <script src="encuesta.js?v=20261201a" defer></script>
 </body>
 </html>

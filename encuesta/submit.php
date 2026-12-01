@@ -8,6 +8,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/store.php';
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate');
 header('X-Content-Type-Options: nosniff');
 header('X-Robots-Tag: noindex, nofollow');
 
@@ -28,7 +29,16 @@ function encuestaClip(string $value, int $max): string
     return function_exists('mb_substr') ? mb_substr($value, 0, $max) : substr($value, 0, $max);
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+$method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
+if ($method === 'GET') {
+    echo json_encode([
+        'ok' => true,
+        'participation' => encuestaParticipation(encuestaReadRaw()),
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($method !== 'POST') {
     encuestaFail(405, 'Método no permitido');
 }
 
@@ -92,8 +102,9 @@ try {
         }
 
         if ($action === 'load') {
+            $participation = encuestaParticipation($data);
             if ($index === null) {
-                return ['ok' => true, 'found' => false, 'rut' => $rut];
+                return ['ok' => true, 'found' => false, 'rut' => $rut, 'participation' => $participation];
             }
             $row = $data['entries'][$index];
             return [
@@ -104,12 +115,20 @@ try {
                 'texto' => (string) ($row['texto'] ?? ''),
                 'status' => (string) ($row['status'] ?? 'enviado') === 'borrador' ? 'borrador' : 'enviado',
                 'updatedAt' => (int) ($row['updatedAt'] ?? $row['createdAt'] ?? 0),
+                'participation' => $participation,
             ];
         }
 
         if ($index === null) {
             if ($texto === '') {
-                return ['ok' => true, 'found' => false, 'rut' => $rut, 'status' => 'borrador', 'updatedAt' => $now];
+                return [
+                    'ok' => true,
+                    'found' => false,
+                    'rut' => $rut,
+                    'status' => 'borrador',
+                    'updatedAt' => $now,
+                    'participation' => encuestaParticipation($data),
+                ];
             }
             if (count($data['entries']) >= 80) {
                 throw new RuntimeException('La encuesta ya cerró el cupo de registros.');
@@ -137,6 +156,7 @@ try {
             'rut' => $rut,
             'status' => 'borrador',
             'updatedAt' => $now,
+            'participation' => encuestaParticipation($data),
         ];
     });
 } catch (RuntimeException $e) {

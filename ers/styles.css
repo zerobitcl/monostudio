@@ -3941,7 +3941,8 @@ body.is-printing-brief .seo-brief {
     size: A4;
   }
 
-  body * {
+  /* Solo ocultar el resto de la app cuando se imprime el brief SEO de index.html. */
+  body.is-printing-brief * {
     visibility: hidden !important;
   }
 

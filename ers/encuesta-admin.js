@@ -20,8 +20,11 @@
 
   function paint(data) {
     state = data;
-    const n = Number(data.count || 0);
-    meta.textContent = (n === 1 ? "1 persona con registro" : n + " personas con registro");
+    const part = data.participation || {};
+    const n = Number(part.responded ?? data.count ?? 0);
+    const target = Number(part.target || 11);
+    const percent = Number.isFinite(Number(part.percent)) ? Number(part.percent) : Math.min(100, Math.round((n / target) * 100));
+    meta.textContent = n + " de " + target + (n === 1 ? " persona con registro" : " personas con registro") + " (" + percent + "% de participación)";
     if (data.reportStale) meta.textContent += " · el informe no incluye los últimos registros";
     link.textContent = data.link || "https://monostudio.cl/encuesta/";
     entries.replaceChildren();

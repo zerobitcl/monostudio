@@ -9,9 +9,39 @@
   const stateTitle = document.getElementById("stateTitle");
   const stateBody = document.getElementById("stateBody");
   const saveBtn = document.getElementById("save");
+  const progress = document.getElementById("progress");
+  const progressValue = document.getElementById("progressValue");
+  const progressBar = document.getElementById("progressBar");
+  const progressFill = document.getElementById("progressFill");
+  const progressMeta = document.getElementById("progressMeta");
   const memoryKey = "encuesta-tribunal-rut";
   let hydrating = false;
   let timer = null;
+
+  function paintParticipation(part) {
+    if (!progress || !part || typeof part.responded !== "number") return;
+    const responded = Math.max(0, Number(part.responded) || 0);
+    const target = Math.max(1, Number(part.target) || 11);
+    const percent = Math.max(0, Math.min(100, Number(part.percent) || 0));
+    progress.hidden = false;
+    progressValue.textContent = percent + "%";
+    progressFill.style.width = percent + "%";
+    progressBar.setAttribute("aria-valuemax", String(target));
+    progressBar.setAttribute("aria-valuenow", String(Math.min(responded, target)));
+    const verb = responded === 1 ? "persona ha respondido" : "personas han respondido";
+    progressMeta.textContent = responded + " de " + target + " " + verb + (responded >= target ? " · Meta completa" : "");
+  }
+
+  async function loadParticipation() {
+    try {
+      const res = await fetch("submit.php", {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (res.ok && data.participation) paintParticipation(data.participation);
+    } catch (_) {}
+  }
 
   function paintCount() {
     const n = texto.value.length;
@@ -74,6 +104,7 @@
       }),
     });
     const data = await res.json().catch(function () { return {}; });
+    if (data.participation) paintParticipation(data.participation);
     if (!res.ok || data.error) throw new Error(data.error || "No se pudo guardar");
     return data;
   }
@@ -160,6 +191,7 @@
   });
 
   paintCount();
+  loadParticipation();
   const remembered = localStorage.getItem(memoryKey) || "";
   if (remembered) {
     rutInput.value = remembered;

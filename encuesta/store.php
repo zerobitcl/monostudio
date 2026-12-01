@@ -10,6 +10,8 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     exit;
 }
 
+const ENCUESTA_TARGET = 11;
+
 function encuestaStorePath(): string
 {
     return dirname(__DIR__) . '/ers/data/encuesta-tribunal.json';
@@ -134,4 +136,29 @@ function encuestaFingerprint(array $entries): string
     }
     sort($parts);
     return md5(implode("\n", $parts));
+}
+
+/**
+ * Conteo agregado de participación sin exponer datos personales.
+ *
+ * @return array{responded: int, target: int, percent: int}
+ */
+function encuestaParticipation(array $data, int $target = ENCUESTA_TARGET): array
+{
+    $responded = 0;
+    foreach ($data['entries'] ?? [] as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        if (trim((string) ($row['texto'] ?? '')) !== '') {
+            $responded++;
+        }
+    }
+    $target = max(1, $target);
+    $percent = min(100, (int) round(($responded / $target) * 100));
+    return [
+        'responded' => $responded,
+        'target' => $target,
+        'percent' => $percent,
+    ];
 }

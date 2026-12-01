@@ -47,6 +47,7 @@ function encuestaStatusPayload(array $data): array
         'count' => count($entries),
         'sent' => $sent,
         'drafts' => $drafts,
+        'participation' => encuestaParticipation($data),
         'entries' => $entries,
         'link' => 'https://monostudio.cl/encuesta/',
         'report' => $report,

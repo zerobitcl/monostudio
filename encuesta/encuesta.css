@@ -70,8 +70,63 @@ h1 {
 }
 
 .lead {
-  margin: 1rem 0 2rem;
+  margin: 1rem 0 1.4rem;
   max-width: 38rem;
+  color: var(--muted);
+}
+
+.progress {
+  margin: 0 0 1.8rem;
+  padding: 0.95rem 1.05rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+
+.progress[hidden] {
+  display: none;
+}
+
+.progress__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.progress__label {
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.progress__value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.progress__track {
+  height: 7px;
+  background: #dce4f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress__fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.progress__meta {
+  margin: 0.45rem 0 0;
+  font-size: 0.84rem;
   color: var(--muted);
 }
 
