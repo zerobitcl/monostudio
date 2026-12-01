@@ -2383,7 +2383,14 @@ function ersSeoBoard(array $rows): array
         }
         return $win;
     };
-    $card = static function (string $id, string $label, string $value, string $detail, array $row): array {
+    $card = static function (string $id, string $label, string $value, string $detail, array $row, string $tone = ''): array {
+        if ($tone === '') {
+            $tone = match ($id) {
+                'clicks', 'rise', 'impressions', 'ctr', 'contacts' => 'positive',
+                'drop', 'position', 'index' => 'alert',
+                default => 'opportunity',
+            };
+        }
         return [
             'id' => $id,
             'label' => $label,
@@ -2391,6 +2398,7 @@ function ersSeoBoard(array $rows): array
             'detail' => $detail,
             'host' => (string) ($row['host'] ?? ''),
             'name' => (string) ($row['name'] ?? ''),
+            'tone' => $tone,
         ];
     };
     $out = [];

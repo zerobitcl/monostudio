@@ -141,6 +141,7 @@ function dossierIsCommercialPath(string $path): bool
 
 function dossierProjectId(string $host): string
 {
+    $host = gscSanitizeHost($host);
     foreach (ersReadStore()['clients'] ?? [] as $client) {
         if (!is_array($client)) {
             continue;
@@ -150,10 +151,25 @@ function dossierProjectId(string $host): string
                 continue;
             }
             $id = strtolower(trim((string) ($client['id'] ?? '')));
-            return ersLooksLikeUuid($id) ? $id : '';
+            if (ersLooksLikeUuid($id)) {
+                return $id;
+            }
         }
     }
-    return '';
+    if ($host === '') {
+        return '';
+    }
+    $hex = md5('ers-host:' . $host);
+    $hex[12] = '4';
+    $hex[16] = dechex((hexdec($hex[16]) & 0x3) | 0x8);
+    return sprintf(
+        '%s-%s-%s-%s-%s',
+        substr($hex, 0, 8),
+        substr($hex, 8, 4),
+        substr($hex, 12, 4),
+        substr($hex, 16, 4),
+        substr($hex, 20, 12)
+    );
 }
 
 function dossierClient(string $host): array
@@ -2679,24 +2695,40 @@ function dossierEnsureGeo(string $dataDir, string $host, bool $allowFetch): void
     ]);
 }
 
+function dossierHasValidSerp(string $dataDir, string $host): bool
+{
+    if ($host === '') {
+        return false;
+    }
+    $cached = gscReadJson(dossierSerpFile($dataDir, $host), []);
+    if (($cached['host'] ?? '') !== $host || ($cached['error'] ?? '') !== '') {
+        return false;
+    }
+    $age = time() - (int) ($cached['fetchedAt'] ?? 0);
+    return $age >= 0 && $age < 604800 && is_array($cached['byUrl'] ?? null) && $cached['byUrl'] !== [];
+}
+
 /**
- * Hasta 3 URLs. La keyword sale de Search Console: oportunidad primero, si no la query no-marca con más impresiones.
- * No se copia una keyword escrita a mano sobre la home.
+ * Hasta 3 URLs. La keyword sale de Search Console: oportunidad primero, si no la query no-marca con más impresiones,
+ * y si todavía no hay buckets no-marca usa rising/top o el servicio principal del H1/Title de la Home.
  *
  * @return array{fromGsc: bool, targets: list<array{url: string, keyword: string, score: int}>}
  */
-function dossierSelectSerpTargets(string $host, array $kw, array $prefs, array $urls): array
+function dossierSelectSerpTargets(string $host, array $kw, array $prefs, array $urls, array $domPages = []): array
 {
     $best = [];
-    $consider = static function (array $row, int $score) use (&$best, $host): void {
-        if (!empty($row['brand'])) {
+    $consider = static function (array $row, int $score, bool $allowBrand = false) use (&$best, $host): void {
+        if (!$allowBrand && !empty($row['brand'])) {
             return;
         }
         $url = trim((string) ($row['page'] ?? ''));
         $query = trim((string) ($row['q'] ?? ''));
         $len = function_exists('mb_strlen') ? mb_strlen($query) : strlen($query);
-        if ($url === '' || $len < 2 || !gscUrlBelongsToHost($url, $host)) {
+        if ($len < 2) {
             return;
+        }
+        if ($url === '' || !gscUrlBelongsToHost($url, $host)) {
+            $url = 'https://' . $host . '/';
         }
         $path = dossierNormPath($url);
         if (!isset($best[$path]) || $score > $best[$path]['score']) {
@@ -2722,6 +2754,37 @@ function dossierSelectSerpTargets(string $host, array $kw, array $prefs, array $
         }
         $consider($row, (int) ($row['impressions'] ?? 0));
     }
+    if ($best === []) {
+        foreach ($kw['buckets']['rising'] ?? [] as $row) {
+            if (is_array($row)) {
+                $consider($row, 100 + (int) ($row['impressions'] ?? 0));
+            }
+        }
+    }
+    if ($best === []) {
+        $manualKw = trim((string) ($prefs['seoKeyword'] ?? ''));
+        if ($manualKw !== '') {
+            $best['/'] = ['url' => 'https://' . $host . '/', 'keyword' => $manualKw, 'score' => 50];
+        }
+    }
+    if ($best === []) {
+        $home = is_array($domPages['/'] ?? null) ? $domPages['/'] : [];
+        foreach ([(string) ($home['h1'] ?? ''), (string) ($home['title'] ?? '')] as $raw) {
+            $raw = trim(preg_replace('/\s+/u', ' ', $raw) ?? '');
+            if ($raw === '') {
+                continue;
+            }
+            $parts = preg_split('/\s*[|–—:\-·]\s*/u', $raw) ?: [$raw];
+            foreach ($parts as $part) {
+                $part = trim($part);
+                $plen = function_exists('mb_strlen') ? mb_strlen($part) : strlen($part);
+                if ($plen >= 4 && $plen <= 70) {
+                    $best['/'] = ['url' => 'https://' . $host . '/', 'keyword' => $part, 'score' => 10];
+                    break 2;
+                }
+            }
+        }
+    }
 
     if ($best === []) {
         return ['fromGsc' => false, 'targets' => []];
@@ -2730,9 +2793,15 @@ function dossierSelectSerpTargets(string $host, array $kw, array $prefs, array $
     return ['fromGsc' => true, 'targets' => array_slice(array_values($best), 0, 3)];
 }
 
-function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch): void
+function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool $forceOnError = false): void
 {
     if (!$allowFetch || $host === '') {
+        return;
+    }
+    $projectId = dossierProjectId($host);
+    require_once dirname(__DIR__) . '/services/DataForSeoService.php';
+    $service = new DataForSeoService($dataDir);
+    if ($projectId === '' || !$service->isConfigured()) {
         return;
     }
     $prefs = dossierHostPrefs($dataDir, $host);
@@ -2742,8 +2811,9 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch): voi
     if (!isset($kw['buckets'])) {
         $kw = [];
     }
+    $dom = dossierDomIndex($dataDir, $host);
     $urls = dossierInventoryUrls($dataDir, $host, $hasGsc ? $gsc : []);
-    $selection = dossierSelectSerpTargets($host, $kw, $prefs, $urls);
+    $selection = dossierSelectSerpTargets($host, $kw, $prefs, $urls, $dom['pages'] ?? []);
     $targets = $selection['targets'];
     if ($targets === []) {
         return;
@@ -2752,10 +2822,22 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch): voi
     $label = '';
     $name = '';
     if ($code <= 0) {
-        if (!$selection['fromGsc']) {
-            return;
+        $gbp = function_exists('gbpPackForDossier') ? gbpPackForDossier($dataDir, $host, false, false) : [];
+        $addr = trim((string) ($gbp['formattedAddress'] ?? ''));
+        if ($addr !== '') {
+            $detected = $service->detectLocationFromAddress($projectId, $addr);
+            if (is_array($detected) && (int) ($detected['location_code'] ?? 0) > 0) {
+                $code = (int) $detected['location_code'];
+                $name = (string) ($detected['location_name'] ?? '');
+                $label = (string) ($detected['label'] ?? $name);
+            }
         }
+    }
+    if ($code <= 0) {
         $code = DOSSIER_SERP_CHILE;
+        $label = 'Chile';
+        $name = 'Chile';
+    } elseif ($code === DOSSIER_SERP_CHILE) {
         $label = 'Chile';
         $name = 'Chile';
     }
@@ -2778,20 +2860,22 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch): voi
     $file = dossierSerpFile($dataDir, $host);
     $cached = gscReadJson($file, []);
     $age = time() - (int) ($cached['fetchedAt'] ?? 0);
-    $ttl = ($cached['error'] ?? '') === '' ? 604800 : 21600;
-    if (($cached['host'] ?? '') === $host && ($cached['signature'] ?? '') === $signature && $age >= 0 && $age < $ttl && is_array($cached['byUrl'] ?? null)) {
+    $hasErr = ($cached['error'] ?? '') !== '';
+    $ttl = $hasErr ? ($forceOnError ? 0 : 21600) : 604800;
+    if (
+        ($cached['host'] ?? '') === $host
+        && ($cached['signature'] ?? '') === $signature
+        && $age >= 0
+        && $age < $ttl
+        && !$hasErr
+        && is_array($cached['byUrl'] ?? null)
+        && $cached['byUrl'] !== []
+    ) {
         return;
     }
 
-    $projectId = dossierProjectId($host);
-    require_once dirname(__DIR__) . '/services/DataForSeoService.php';
-    $service = new DataForSeoService($dataDir);
-    if ($projectId === '' || !$service->isConfigured()) {
-        return;
-    }
     require_once __DIR__ . '/compile_growth_plan.php';
     @set_time_limit(180);
-    $dom = dossierDomIndex($dataDir, $host);
     $local = [];
     foreach ($jobs as $job) {
         $row = $dom['pages'][dossierNormPath($job['url'])] ?? [];
@@ -2922,13 +3006,30 @@ function dossierPack(string $dataDir, string $host): array
     $gaContacts = is_array($ga['landingContacts'] ?? null) ? $ga['landingContacts'] : [];
     $serpFile = gscReadJson(dossierSerpFile($dataDir, $host), []);
     $serpByPath = [];
+    $serpPacks = [];
+    $serpSeen = [];
     if (($serpFile['host'] ?? '') === $host && ($serpFile['error'] ?? '') === '') {
         foreach ($serpFile['byUrl'] ?? [] as $serpUrl => $pack) {
-            if (is_array($pack)) {
-                $serpByPath[dossierNormPath((string) $serpUrl)] = $pack;
+            if (!is_array($pack)) {
+                continue;
+            }
+            $sPath = dossierNormPath((string) $serpUrl);
+            $serpByPath[$sPath] = $pack;
+            $kwStr = trim((string) ($pack['keyword'] ?? ''));
+            $sig = strtolower($kwStr) . '|' . (int) ($pack['locationCode'] ?? 0);
+            if ($kwStr !== '' && !isset($serpSeen[$sig])) {
+                $serpSeen[$sig] = true;
+                $pack['path'] = $sPath;
+                $pack['url'] = (string) $serpUrl;
+                $serpPacks[] = $pack;
             }
         }
     }
+    $serpError = ($serpFile['host'] ?? '') === $host ? (string) ($serpFile['error'] ?? '') : '';
+    $serpLocation = ($serpFile['host'] ?? '') === $host ? [
+        'code' => (int) ($serpFile['locationCode'] ?? 0),
+        'label' => (string) ($serpFile['locationLabel'] ?? ''),
+    ] : ['code' => 0, 'label' => ''];
     $geo = gscReadJson(dossierGeoFile($dataDir, $host), []);
     if (($geo['host'] ?? '') !== $host) {
         $geo = [];
@@ -3069,6 +3170,9 @@ function dossierPack(string $dataDir, string $host): array
         'gbp' => $gbp,
         'repo' => $repo,
         'tasks' => $tasks,
+        'serpPacks' => $serpPacks,
+        'serpError' => $serpError,
+        'serpLocation' => $serpLocation,
         'sources' => [
             'gsc' => $hasGsc && $totals !== [],
             'ga4' => $ga !== null,
@@ -3078,7 +3182,7 @@ function dossierPack(string $dataDir, string $host): array
             'repo' => $repo['slug'] !== '',
             'keywords' => isset($kw['buckets']),
             'gbp' => !empty($gbp['ok']),
-            'serp' => $serpByPath !== [],
+            'serp' => $serpPacks !== [] || $serpByPath !== [],
             'geo' => !empty($geo['fetchedAt']),
         ],
         'freshness' => dossierFreshnessLedger($dataDir, $host, [
@@ -3108,7 +3212,7 @@ function dossierStamps(string $dataDir, string $host): array
     $windows = dossierWindows($gsc);
     return [
         'v' => DOSSIER_VERSION,
-        'packRev' => 2,
+        'packRev' => 3,
         'gsc' => (int) ($gsc['fullFetchedAt'] ?? $gsc['fetchedAt'] ?? 0),
         'gscRadar' => (int) ($gsc['radarRefreshedAt'] ?? 0),
         'kw' => (int) ($kw['fetchedAt'] ?? 0),
@@ -3187,7 +3291,7 @@ function dossierBuild(string $dataDir, array $sa, string $host, bool $fresh = fa
             }
         }
         try {
-            dossierEnsureSerp($dataDir, $host, true);
+            dossierEnsureSerp($dataDir, $host, true, $fresh);
         } catch (Throwable) {
         }
     }

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css?v=20261125a" />
-  <link rel="stylesheet" href="shell.css?v=20261130c" />
+  <link rel="stylesheet" href="shell.css?v=20261201a" />
 </head>
 <body>
 
@@ -68,9 +68,6 @@
       </button>
       <div class="topbar__bar">
         <p class="topbar__kicker">Operación</p>
-        <button class="icon-btn chat-launch" id="btnChatOpen" type="button" title="Copiloto" aria-label="Abrir copiloto" aria-expanded="false" aria-controls="chatDrawer">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14v9H8l-3 2.5z"/></svg>
-        </button>
       </div>
 
       <div class="topbar__stats" id="topStats">
@@ -175,13 +172,18 @@
       <div class="panel-head">
         <h2>SEO</h2>
         <span class="panel-head__count" id="seoRange">Últimos 28 días</span>
-        <div class="report-actions">
-          <button class="btn btn--ghost" id="btnStudioReport" type="button" hidden>Informe Estudio (ERS)</button>
-          <button class="btn btn--neon" id="btnClientReport" type="button" hidden>Informe Cliente</button>
-          <button class="btn btn--ghost" id="btnReportPdf" type="button" hidden>Exportar PDF</button>
+        <div class="panel-head__actions">
+          <button class="btn btn--ghost" id="btnSeoIndex" type="button" hidden>Reenviar sitemap</button>
+          <details class="report-menu" id="reportMenu" hidden>
+            <summary class="btn btn--ghost">Informes ▾</summary>
+            <div class="report-menu__list">
+              <button class="report-menu__item" id="btnClientReport" type="button" hidden>Informe Cliente</button>
+              <button class="report-menu__item" id="btnStudioReport" type="button" hidden>Informe Estudio (ERS)</button>
+              <button class="report-menu__item" id="btnReportPdf" type="button" hidden>Exportar PDF</button>
+            </div>
+          </details>
+          <button class="btn btn--neon" id="btnGscRefresh" type="button">Sincronizar sitio</button>
         </div>
-        <button class="btn btn--ghost" id="btnSeoIndex" type="button" hidden>Reenviar sitemap</button>
-        <button class="btn btn--ghost" id="btnGscRefresh" type="button">Actualizar</button>
       </div>
 
       <section class="seo-board" id="seoRadar" hidden aria-label="Cartera SEO">
@@ -203,7 +205,6 @@
           <strong id="seoStickyName">Sitio</strong>
           <span id="seoStickyHost"></span>
         </div>
-        <button type="button" class="seo-ga" id="seoGaChip">Conectar Analytics</button>
       </div>
 
       <div class="period-toggle" id="seoPeriodToggle" role="tablist" aria-label="Rango de métricas" hidden>
@@ -281,19 +282,91 @@
         <div class="spark" id="seoSpark" role="img" aria-label="Clics por día"></div>
       </div>
 
+      <!-- ============ CONEXIONES COMERCIALES: GA4 + GMB LADO A LADO ============ -->
+      <section class="connections-grid" id="connectionsGrid" hidden aria-label="Google Analytics y Google Business Profile">
+        <section class="ga-panel" id="gaPanel" aria-labelledby="gaTitle">
+          <header class="kw__head">
+            <div>
+              <h3 id="gaTitle">Google Analytics 4</h3>
+              <p class="kw__meta" id="gaMeta">Sesiones y contactos del sitio</p>
+            </div>
+            <span class="seo-badge" id="gaBadge">Sin conectar</span>
+          </header>
+          <div class="ga-panel__body" id="gaBody"></div>
+          <div class="ga-panel__connect" id="gaConnectWrap">
+            <label class="field">
+              <span>Propiedad GA4 vinculada</span>
+              <div class="gbp-search-row">
+                <select id="gaQuickSelect" aria-label="Seleccionar propiedad de Google Analytics 4"></select>
+                <button class="btn btn--neon btn--sm" id="btnGaQuickSave" type="button">Guardar</button>
+              </div>
+              <small class="field__hint" id="gaQuickHint"></small>
+            </label>
+          </div>
+        </section>
+
+        <section class="gbp-panel" id="gbpPanel" hidden aria-labelledby="gbpTitle">
+          <header class="kw__head">
+            <div>
+              <h3 id="gbpTitle">Google Business Profile</h3>
+              <p class="kw__meta" id="gbpMeta">Ficha de Google Maps vinculada al sitio</p>
+            </div>
+            <div class="gbp-panel__actions" id="gbpActions"></div>
+          </header>
+          <div class="gbp-panel__body" id="gbpBody"></div>
+          <div class="gbp-panel__search" id="gbpSearchWrap" hidden>
+            <label class="field">
+              <span>Buscar ficha en Google Maps</span>
+              <div class="gbp-search-row">
+                <input type="search" id="gbpSearchInput" placeholder="Nombre del negocio + ciudad…" autocomplete="off" />
+                <button class="btn btn--neon" id="btnGbpSearch" type="button">Buscar</button>
+              </div>
+            </label>
+            <ul class="gbp-results" id="gbpResults" hidden></ul>
+          </div>
+        </section>
+      </section>
+
+      <!-- ============ SALUD AUTOMATICA: SITEMAP Y CIUDAD SERP ============ -->
+      <div class="auto-health-bar" id="autoHealthBar" hidden>
+        <div class="auto-health__item" id="sitemapHealthItem">
+          <span class="auto-health__badge" id="sitemapHealthBadge">Sitemap</span>
+          <span class="auto-health__text" id="sitemapHealthText">Comprobando…</span>
+          <button type="button" class="btn btn--ghost btn--sm" id="btnSitemapEdit">Configurar</button>
+        </div>
+        <div class="auto-health__item" id="serpLocationItem">
+          <span class="auto-health__badge is-info">Ubicación SERP</span>
+          <span class="auto-health__text" id="serpLocationText">Detectando…</span>
+          <button type="button" class="btn btn--ghost btn--sm" id="btnSerpCityEdit">Cambiar</button>
+        </div>
+      </div>
+
+      <!-- ============ PROTAGONISTA: PROMPT DE ORO PARA CURSOR ============ -->
       <section class="seo-decision cursor-audit" id="cursorAuditPanel" hidden aria-labelledby="cursorAuditTitle">
         <header class="seo-decision__head">
           <div>
-            <h3 id="cursorAuditTitle">Decisión</h3>
+            <h3 id="cursorAuditTitle">Prompt de Oro para Cursor</h3>
             <p class="kw__meta" id="cursorAuditMeta"></p>
           </div>
           <p class="cursor-audit__score" id="cursorAuditScore" hidden></p>
         </header>
+
+        <div class="prompt-mode-bar">
+          <div class="mode-toggle" id="auditFocusToggle" role="radiogroup" aria-label="Modo de optimización del prompt">
+            <button type="button" class="mode-toggle__btn is-active" role="radio" aria-checked="true" data-audit-focus="integral">Integral (SEO + Conversión)</button>
+            <button type="button" class="mode-toggle__btn" role="radio" aria-checked="false" data-audit-focus="seo">Tráfico (SEO + IA)</button>
+            <button type="button" class="mode-toggle__btn" role="radio" aria-checked="false" data-audit-focus="cro">Conversión (CRO)</button>
+          </div>
+          <div class="prompt-mode-actions">
+            <button class="btn btn--ghost btn--sm" id="btnAuditBatch" type="button">Releer HTML</button>
+            <button class="btn btn--neon" id="btnAuditGenerate" type="button">Actualizar plan</button>
+            <button class="btn btn--ghost" id="btnAuditNext" type="button" hidden>Siguiente nivel</button>
+          </div>
+        </div>
+
         <article class="verdict">
           <div class="verdict__badges" id="verdictBadges">
             <span class="seo-badge" id="badgePlan">Plan</span>
-            <button class="btn btn--neon" id="btnAuditGenerate" type="button">Actualizar plan</button>
-            <button class="btn btn--ghost" id="btnAuditNext" type="button" hidden>Siguiente nivel</button>
             <span class="seo-badge" id="badgeSerp">SERP</span>
             <span class="seo-badge" id="badgeGeo">IA / GEO</span>
             <span class="seo-badge" id="badgeSprint">Sprint</span>
@@ -305,16 +378,20 @@
           <p class="cursor-audit__status" id="cursorAuditStatus"></p>
         </div>
         <div class="cursor-audit__result" id="cursorAuditResult" hidden>
-          <ol class="sprint-list kw-ai__actions" id="cursorAuditChanges"></ol>
-          <div class="prompt-box">
+          <div class="prompt-box prompt-box--hero">
             <div class="prompt-box__bar">
+              <button class="btn btn--neon" id="btnAuditCopy" type="button">Copiar Prompt de Oro para Cursor</button>
               <button class="btn btn--ghost" id="btnPromptToggle" type="button" aria-expanded="false">Ver prompt completo</button>
-              <button class="btn btn--neon" id="btnAuditCopy" type="button">Copiar prompt para Cursor</button>
               <button class="btn btn--ghost" id="btnAuditVerify" type="button" hidden>Verificar mejoras</button>
             </div>
-            <textarea class="cursor-audit__prompt is-collapsed" id="cursorAuditPrompt" readonly rows="8" spellcheck="false" hidden></textarea>
+            <textarea class="cursor-audit__prompt is-collapsed" id="cursorAuditPrompt" readonly rows="10" spellcheck="false" hidden></textarea>
             <ul class="prompt-files" id="cursorFiles"></ul>
           </div>
+
+          <details class="sprint-fold" id="sprintFold">
+            <summary id="sprintFoldSummary">Checklist de tareas (0 de 0 aplicadas) — clic para desplegar</summary>
+            <ol class="sprint-list kw-ai__actions" id="cursorAuditChanges"></ol>
+          </details>
         </div>
         <details class="impact-check" id="radiografiaFold" hidden>
           <summary>Verificar impacto 7d (post-cambios)</summary>
@@ -341,21 +418,88 @@
         </details>
       </section>
 
+      <!-- ============ DOS VISTAS OPERATIVAS: PAGINAS Y COMPETENCIA ============ -->
       <div class="seo-evidence" id="seoEvidence">
         <div class="seo-evidence__tabs" role="tablist" aria-label="Evidencia">
-          <button class="seo-evidence__tab is-active" type="button" role="tab" data-seo-tab="serp" aria-selected="true">Competencia</button>
-          <button class="seo-evidence__tab" type="button" role="tab" data-seo-tab="findings" aria-selected="false">Hallazgos</button>
-          <button class="seo-evidence__tab" type="button" role="tab" data-seo-tab="pages" aria-selected="false">Páginas</button>
-          <button class="seo-evidence__tab" type="button" role="tab" data-seo-tab="config" aria-selected="false">Host</button>
+          <button class="seo-evidence__tab is-active" type="button" role="tab" data-seo-tab="pages" aria-selected="true">Páginas y Búsquedas</button>
+          <button class="seo-evidence__tab" type="button" role="tab" data-seo-tab="serp" aria-selected="false">Competencia e IA (DataForSEO)</button>
         </div>
 
-        <div class="seo-evidence__pane is-active" data-seo-pane="serp">
+        <div class="seo-evidence__pane is-active" data-seo-pane="pages">
+          <section class="seo-coverage" id="seoPagesDrawer" hidden>
+            <header class="kw__head">
+              <div>
+                <h3>Todas las páginas</h3>
+                <p class="kw__meta" id="seoPagesCount"></p>
+              </div>
+            </header>
+            <div class="inventory" id="seoInventory" hidden></div>
+            <div class="seo-table-wrap">
+              <table class="seo-table">
+                <thead>
+                  <tr>
+                    <th>Página</th>
+                    <th>Índice</th>
+                    <th>Clics</th>
+                    <th>Imp.</th>
+                    <th>CTR</th>
+                    <th>Pos.</th>
+                    <th>Visitas / Contactos</th>
+                    <th>PSI móvil</th>
+                  </tr>
+                </thead>
+                <tbody id="seoTableBody"></tbody>
+              </table>
+            </div>
+          </section>
+          <div class="page-cards" id="pageCards"></div>
+
+          <section class="growth" id="growthPanel" hidden>
+            <header class="kw__head">
+              <div>
+                <h3>Crecimiento por página</h3>
+                <p class="kw__meta" id="growthMeta"></p>
+              </div>
+            </header>
+            <ul class="growth__list" id="growthList"></ul>
+          </section>
+
+          <section class="kw" id="kwPanel" aria-labelledby="kwTitle" hidden>
+            <header class="kw__head">
+              <div>
+                <h3 id="kwTitle">Keywords</h3>
+                <p class="kw__meta" id="kwMeta"></p>
+              </div>
+              <button class="btn btn--ghost" id="btnKwAi" type="button">Keywords IA</button>
+            </header>
+            <div class="kw__stats" id="kwStats"></div>
+            <div class="kw-ai" id="kwAi" hidden aria-live="polite"></div>
+            <div class="period-toggle kw__tabs" id="kwTabs" role="tablist" aria-label="Grupos de keywords">
+              <button class="period-toggle__btn is-active" type="button" role="tab" data-kw-tab="striking">Oportunidades</button>
+              <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="lowCtr">CTR bajo</button>
+              <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="rising">En alza</button>
+              <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="falling">Cayendo</button>
+              <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="top">Más buscadas</button>
+              <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="cannibal">Canibalización</button>
+            </div>
+            <p class="kw__hint" id="kwHint"></p>
+            <div class="seo-table-wrap">
+              <table class="seo-table kw__table">
+                <thead id="kwHead"></thead>
+                <tbody id="kwBody"></tbody>
+              </table>
+            </div>
+            <p class="signal-empty" id="kwEmpty" hidden></p>
+          </section>
+        </div>
+
+        <div class="seo-evidence__pane" data-seo-pane="serp" hidden>
           <div id="serpBoard"></div>
           <section class="motor" id="motorPanel" hidden aria-labelledby="motorTitle">
             <header class="kw__head">
               <div>
                 <h3 id="motorTitle">Comparativa</h3>
-                <p class="kw__meta" id="motorMeta">La keyword sale de Search Console al actualizar el plan.</p>
+                <p class="kw__meta" id="motorMeta">La keyword sale de Search Console al sincronizar o actualizar el plan.</p>
               </div>
               <p class="motor__cost" id="motorCost">Última consulta — · Acumulado —</p>
             </header>
@@ -396,152 +540,70 @@
             <div id="motorTasks"></div>
           </section>
         </div>
+      </div>
 
-        <div class="seo-evidence__pane" data-seo-pane="findings" hidden>
-          <div id="decantList"></div>
-          <div class="finding-filters" id="findingFilters"></div>
-          <ul class="finding-catalog" id="findingCatalog"></ul>
-          <section class="page-board" id="pageBoard" aria-label="Páginas que piden atención">
-            <header class="kw__head">
-              <div>
-                <h3>Señales por URL</h3>
-                <p class="kw__meta">Lo que Search Console marca ahora, aparte del catálogo.</p>
-              </div>
-            </header>
-            <div class="page-board__site" id="seoSitewide" hidden></div>
-            <ul class="page-board__list" id="seoSignals"></ul>
-            <p class="signal-empty" id="seoSignalsEmpty" hidden>Sin alertas en este sitio.</p>
-          </section>
-        </div>
-
-        <div class="seo-evidence__pane" data-seo-pane="pages" hidden>
-          <section class="seo-coverage" id="seoPagesDrawer" hidden>
-        <header class="kw__head">
-          <div>
-            <h3>Todas las páginas</h3>
-            <p class="kw__meta" id="seoPagesCount"></p>
+      <!-- ============ ACORDEÓN TÉCNICO SECUNDARIO AL PIE ============ -->
+      <details class="tech-drawer" id="techDrawer">
+        <summary>Diagnóstico técnico: Hallazgos automáticos y Configuración avanzada del host</summary>
+        <div class="tech-drawer__body">
+          <div class="tech-drawer__section">
+            <div id="decantList"></div>
+            <div class="finding-filters" id="findingFilters"></div>
+            <ul class="finding-catalog" id="findingCatalog"></ul>
+            <section class="page-board" id="pageBoard" aria-label="Páginas que piden atención">
+              <header class="kw__head">
+                <div>
+                  <h3>Señales por URL</h3>
+                  <p class="kw__meta">Alertas crudas de Search Console que ya alimentan el Prompt de Oro.</p>
+                </div>
+              </header>
+              <div class="page-board__site" id="seoSitewide" hidden></div>
+              <ul class="page-board__list" id="seoSignals"></ul>
+              <p class="signal-empty" id="seoSignalsEmpty" hidden>Sin alertas en este sitio.</p>
+            </section>
           </div>
-        </header>
-        <div class="inventory" id="seoInventory" hidden></div>
-        <div class="seo-table-wrap">
-          <table class="seo-table">
-            <thead>
-              <tr>
-                <th>Página</th>
-                <th>Clics</th>
-                <th>Imp.</th>
-                <th>CTR</th>
-                <th>Pos.</th>
-                <th>Índice</th>
-              </tr>
-            </thead>
-            <tbody id="seoTableBody"></tbody>
-          </table>
-        </div>
-      </section>
-          <div class="page-cards" id="pageCards"></div>
 
-      <section class="growth" id="growthPanel" hidden>
-        <header class="kw__head">
-          <div>
-            <h3>Crecimiento por página</h3>
-            <p class="kw__meta" id="growthMeta"></p>
-          </div>
-        </header>
-        <ul class="growth__list" id="growthList"></ul>
-      </section>
-
-      <section class="kw" id="kwPanel" aria-labelledby="kwTitle" hidden>
-        <header class="kw__head">
-          <div>
-            <h3 id="kwTitle">Keywords</h3>
-            <p class="kw__meta" id="kwMeta"></p>
-          </div>
-          <button class="btn btn--ghost" id="btnKwAi" type="button">Keywords IA</button>
-        </header>
-        <div class="kw__stats" id="kwStats"></div>
-        <div class="kw-ai" id="kwAi" hidden aria-live="polite"></div>
-        <div class="period-toggle kw__tabs" id="kwTabs" role="tablist" aria-label="Grupos de keywords">
-          <button class="period-toggle__btn is-active" type="button" role="tab" data-kw-tab="striking">Oportunidades</button>
-          <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="lowCtr">CTR bajo</button>
-          <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="rising">En alza</button>
-          <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="falling">Cayendo</button>
-          <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="top">Más buscadas</button>
-          <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="cannibal">Canibalización</button>
-        </div>
-        <p class="kw__hint" id="kwHint"></p>
-        <div class="seo-table-wrap">
-          <table class="seo-table kw__table">
-            <thead id="kwHead"></thead>
-            <tbody id="kwBody"></tbody>
-          </table>
-        </div>
-        <p class="signal-empty" id="kwEmpty" hidden></p>
-      </section>
-        </div>
-
-        <div class="seo-evidence__pane" data-seo-pane="config" hidden>
-      <section class="gbp-panel" id="gbpPanel" hidden aria-labelledby="gbpTitle">
-        <header class="kw__head">
-          <div>
-            <h3 id="gbpTitle">Google Business Profile</h3>
-            <p class="kw__meta" id="gbpMeta">Ficha de Google Maps vinculada al sitio</p>
-          </div>
-          <div class="gbp-panel__actions" id="gbpActions"></div>
-        </header>
-        <div class="gbp-panel__body" id="gbpBody"></div>
-        <div class="gbp-panel__search" id="gbpSearchWrap" hidden>
-          <label class="field">
-            <span>Buscar ficha en Google Maps</span>
-            <div class="gbp-search-row">
-              <input type="search" id="gbpSearchInput" placeholder="Nombre del negocio + ciudad…" autocomplete="off" />
-              <button class="btn btn--neon" id="btnGbpSearch" type="button">Buscar</button>
+          <div class="tech-drawer__section">
+            <div class="host-tools">
+              <div class="cursor-audit__sources" id="cursorAuditCoverage" hidden></div>
+              <p class="cursor-audit__counts" id="cursorAuditCounts" hidden></p>
+              <div id="geoStatus"></div>
+              <div id="repoStatus"></div>
             </div>
-          </label>
-          <ul class="gbp-results" id="gbpResults" hidden></ul>
+
+            <details class="drawer" id="seoDiagDrawer">
+              <summary>Datos y overrides avanzados del host</summary>
+              <div class="diag" id="seoDiag"></div>
+              <form class="seo-form" id="gscConfigForm" autocomplete="off">
+                <label class="field">
+                  <span>URL del Sitemap <em class="field__badge">Obligatorio SEO</em></span>
+                  <input type="url" name="sitemapUrl" id="gscSitemapUrl" placeholder="https://cliente.cl/sitemap.xml" />
+                  <small class="field__hint">Se autodetecta desde Search Console o /sitemap.xml. Solo edita si tu sitemap está en otra ruta.</small>
+                </label>
+                <label class="field">
+                  <span>Ubicación de búsqueda (Ciudad SERP)</span>
+                  <input type="text" id="gscLocationQuery" placeholder="Auto (desde GMB o Chile)" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="gscLocationList" aria-expanded="false" />
+                  <input type="hidden" name="locationCode" id="gscLocationCode" value="" />
+                  <ul class="motor__suggest" id="gscLocationList" role="listbox" hidden></ul>
+                  <small class="field__hint">Simula desde qué comuna busca tu cliente en Google (ej: Providencia, Concepción). Si lo dejas vacío, se detecta de Google Maps o usa Chile.</small>
+                </label>
+                <label class="field">
+                  <span>Propiedad de Google Analytics <em class="field__optional">(ID numérico)</em></span>
+                  <input name="ga4Property" id="gscGa4Property" inputmode="numeric" list="ga4Properties" placeholder="123456789" autocomplete="off" />
+                  <datalist id="ga4Properties"></datalist>
+                  <small class="field__hint" id="ga4Hint">Si lo dejás vacío, usamos la propiedad cuyo sitio es este dominio.</small>
+                </label>
+                <label class="field">
+                  <span>URLs manuales adicionales <em class="field__optional">(solo si faltan en el sitemap)</em></span>
+                  <textarea name="pages" id="gscPages" rows="3" placeholder="https://cliente.cl/servicios | Servicios"></textarea>
+                  <small class="field__hint">El sistema ya descubre URLs automáticamente desde Sitemap + GSC + enlaces internos. Solo agregá URLs ocultas aquí si es necesario.</small>
+                </label>
+                <button type="submit" class="btn btn--neon">Guardar y recargar</button>
+              </form>
+            </details>
+          </div>
         </div>
-      </section>
-
-      <div class="host-tools">
-        <button class="btn btn--ghost" id="btnAuditBatch" type="button">Continuar lote HTML</button>
-        <div class="cursor-audit__sources" id="cursorAuditCoverage" hidden></div>
-        <p class="cursor-audit__counts" id="cursorAuditCounts" hidden></p>
-        <div id="geoStatus"></div>
-        <div id="repoStatus"></div>
-      </div>
-
-      <details class="drawer" id="seoDiagDrawer" open>
-        <summary>Datos del host</summary>
-
-        <div class="diag" id="seoDiag"></div>
-        <form class="seo-form" id="gscConfigForm" autocomplete="off">
-          <label class="field">
-            <span>Sitemap del sitio activo <em class="field__optional">(opcional)</em></span>
-            <input type="url" name="sitemapUrl" id="gscSitemapUrl" placeholder="https://cliente.cl/sitemap_index.xml" />
-          </label>
-          <label class="field">
-            <span>URLs prioritarias <em class="field__optional">(opcional)</em></span>
-            <textarea name="pages" id="gscPages" rows="4" placeholder="https://cliente.cl/servicios | Servicios"></textarea>
-            <small class="field__hint">No cambian el ranking en Google. Sirven solo si el sitemap no trae una página que igual quieres analizar. Una por línea: URL | nombre interno.</small>
-          </label>
-          <label class="field">
-            <span>Propiedad de Google Analytics <em class="field__optional">(ID numérico, opcional)</em></span>
-            <input name="ga4Property" id="gscGa4Property" inputmode="numeric" list="ga4Properties" placeholder="123456789" autocomplete="off" />
-            <datalist id="ga4Properties"></datalist>
-            <small class="field__hint" id="ga4Hint">Si lo dejás vacío, usamos la propiedad cuyo sitio es este dominio.</small>
-          </label>
-          <label class="field motor__city">
-            <span>Ciudad de la SERP</span>
-            <input type="text" id="gscLocationQuery" placeholder="Santiago o el código 2152" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="gscLocationList" aria-expanded="false" />
-            <input type="hidden" name="locationCode" id="gscLocationCode" value="" />
-            <ul class="motor__suggest" id="gscLocationList" role="listbox" hidden></ul>
-            <small class="field__hint">La keyword la elige Search Console al actualizar el plan. Acá solo va la ciudad. Chile entero es 2152.</small>
-          </label>
-          <button type="submit" class="btn btn--neon">Guardar y recargar</button>
-        </form>
       </details>
-        </div>
-      </div>
     </main>
     </div>
     </div>
@@ -671,7 +733,6 @@
           <textarea name="body" id="notebookBody" required maxlength="4000" rows="3" placeholder="Acuerdos, pendientes…"></textarea>
         </label>
         <div class="notebook__actions">
-          <button type="button" class="btn btn--ghost" id="btnNotebookChat">Preguntar al copiloto</button>
           <button type="submit" class="btn btn--neon">Guardar</button>
         </div>
       </form>
@@ -764,34 +825,7 @@
     <div class="api-inspector__body" id="apiInspectorBody"></div>
   </aside>
 
-  <!-- ============ COPILOTO ============ -->
-  <div class="chat-drawer" id="chatDrawer" hidden aria-hidden="true">
-    <header class="chat-drawer__head">
-      <div>
-        <p class="chat-drawer__kicker">Copiloto</p>
-        <h2>ER<em>s</em></h2>
-      </div>
-      <div class="chat-drawer__actions">
-        <button type="button" class="btn btn--ghost btn--sm" id="btnChatAudit" title="Historial de acciones">Historial</button>
-        <button type="button" class="btn btn--ghost btn--sm" id="btnChatClear" title="Limpiar chat">Limpiar</button>
-        <button type="button" class="modal__close" id="btnChatClose" aria-label="Cerrar">✕</button>
-      </div>
-    </header>
-    <p class="chat-drawer__context" id="chatContextLabel">Ops general</p>
-    <div class="chat-drawer__messages" id="chatMessages" role="log" aria-live="polite"></div>
-    <div class="chat-drawer__pending" id="chatPending" hidden></div>
-    <form class="chat-drawer__composer" id="chatForm">
-      <label class="field">
-        <span class="visually-hidden">Mensaje al copiloto</span>
-        <textarea id="chatInput" name="message" rows="2" maxlength="4000" required placeholder="Ej: ¿Cómo está Clínica Andes? Dejala OK…"></textarea>
-      </label>
-      <button type="submit" class="btn btn--neon" id="chatSend">Enviar</button>
-    </form>
-    <p class="chat-drawer__hint" id="chatHint">Las acciones de cobro piden confirmación. Todo queda en el audit log.</p>
-  </div>
-  <div class="chat-backdrop" id="chatBackdrop" hidden></div>
-
-  <script src="app.js?v=20261130c"></script>
+  <script src="app.js?v=20261201a"></script>
   <script src="shell.js?v=20261125b"></script>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

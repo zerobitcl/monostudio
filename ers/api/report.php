@@ -568,9 +568,11 @@ if ($isEntry) {
 
     try {
         if ($action === 'status') {
+            $gem = ersLoadGeminiConfig();
             gscJson([
                 'pdf' => reportSecret($dataDir, 'api2pdf.json') !== '',
                 'psi' => reportSecret($dataDir, 'psi.json') !== '',
+                'gemini' => ($gem['apiKey'] ?? '') !== '',
                 'email' => (string) ($sa['client_email'] ?? ''),
             ]);
         }

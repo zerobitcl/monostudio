@@ -11,7 +11,7 @@ if (!defined('ERS_LIBRARY')) {
     exit;
 }
 
-const REPORT_HTML_VERSION = '2026.11.29-intel';
+const REPORT_HTML_VERSION = '2026.12.01-serp';
 
 function reportExtra(string $lang): array
 {
@@ -823,6 +823,27 @@ function reportSerpHits(array $dossier): array
 {
     $hits = [];
     $seen = [];
+    if (is_array($dossier['serpPacks'] ?? null) && $dossier['serpPacks'] !== []) {
+        foreach ($dossier['serpPacks'] as $pack) {
+            if (!is_array($pack)) {
+                continue;
+            }
+            $keyword = trim((string) ($pack['keyword'] ?? ''));
+            if ($keyword === '') {
+                continue;
+            }
+            $sig = strtolower($keyword) . '|' . (int) ($pack['locationCode'] ?? 0);
+            if (isset($seen[$sig])) {
+                continue;
+            }
+            $seen[$sig] = true;
+            $hits[] = [
+                'path' => (string) ($pack['path'] ?? '/'),
+                'pack' => $pack,
+            ];
+        }
+        return $hits;
+    }
     foreach ($dossier['pages'] ?? [] as $page) {
         if (!is_array($page) || !is_array($page['serp'] ?? null)) {
             continue;
@@ -1003,21 +1024,38 @@ function reportIntelBlock(array $dossier, string $lang): string
 
     $host = (string) ($dossier['host'] ?? '');
     $our = is_array($pack['our'] ?? null) ? $pack['our'] : [];
-    $clientTitle = trim((string) ($our['title'] ?? ''));
-    if ($clientTitle === '') {
-        foreach (is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [] as $row) {
-            if (is_array($row) && ($row['role'] ?? '') === 'ours') {
-                $clientTitle = trim((string) ($row['title'] ?? ''));
-                if ($clientTitle === '') {
-                    $clientTitle = trim((string) ($row['h1'] ?? ''));
-                }
-                break;
+    $compRows = is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [];
+    $scoreByHost = [];
+    $wordsByHost = [];
+    $oursRow = null;
+    foreach ($compRows as $cRow) {
+        if (!is_array($cRow)) {
+            continue;
+        }
+        if (($cRow['role'] ?? '') === 'ours') {
+            $oursRow = $cRow;
+        }
+        $cHost = reportHostLabel((string) ($cRow['url'] ?? ($cRow['domain'] ?? '')));
+        if ($cHost !== '') {
+            if (isset($cRow['onpage_score']) && is_numeric($cRow['onpage_score'])) {
+                $scoreByHost[$cHost] = (string) round((float) $cRow['onpage_score'], 1);
+            }
+            if (isset($cRow['words']) && is_numeric($cRow['words'])) {
+                $wordsByHost[$cHost] = (string) (int) $cRow['words'];
             }
         }
     }
+    $clientTitle = trim((string) ($our['title'] ?? ($oursRow['title'] ?? ($oursRow['h1'] ?? ''))));
+    $clientScore = isset($oursRow['onpage_score']) && is_numeric($oursRow['onpage_score'])
+        ? (string) round((float) $oursRow['onpage_score'], 1)
+        : (isset($pack['comparison']['own_score']) && is_numeric($pack['comparison']['own_score']) ? (string) round((float) $pack['comparison']['own_score'], 1) : '—');
+    $clientWords = isset($oursRow['words']) && is_numeric($oursRow['words']) ? (string) (int) $oursRow['words'] : '—';
+    $colScore = ['es' => 'On-Page', 'en' => 'On-Page', 'pt' => 'On-Page'][$lang] ?? 'On-Page';
+    $colWords = ['es' => 'Palabras', 'en' => 'Words', 'pt' => 'Palavras'][$lang] ?? 'Palabras';
+
     $rows = '<tr><td><strong>' . reportE($host !== '' ? $host : (string) ($copy['client'] ?? '')) . '</strong><small>'
         . reportE((string) ($copy['client'] ?? '')) . '</small></td><td>' . reportE($posText) . '</td><td>'
-        . reportE($clientTitle !== '' ? $clientTitle : '—') . '</td></tr>';
+        . reportE($clientTitle !== '' ? $clientTitle : '—') . '</td><td>' . reportE($clientScore) . '</td><td>' . reportE($clientWords) . '</td></tr>';
     $rivals = is_array($pack['competitors'] ?? null) ? $pack['competitors'] : [];
     foreach (array_slice($rivals, 0, 5) as $rival) {
         if (!is_array($rival)) {
@@ -1034,12 +1072,32 @@ function reportIntelBlock(array $dossier, string $lang): string
             $focus = trim((string) ($rival['description'] ?? ''));
         }
         $rows .= '<tr><td><strong>' . reportE($domain) . '</strong></td><td>' . reportE($rank) . '</td><td>'
-            . reportE($focus !== '' ? $focus : '—') . '</td></tr>';
+            . reportE($focus !== '' ? $focus : '—') . '</td><td>'
+            . reportE($scoreByHost[$domain] ?? '—') . '</td><td>'
+            . reportE($wordsByHost[$domain] ?? '—') . '</td></tr>';
     }
     $table = '<table class="ops serp"><thead><tr><th>' . reportE((string) ($copy['domain'] ?? ''))
         . '</th><th>' . reportE((string) ($copy['place'] ?? '')) . '</th><th>'
-        . reportE((string) ($copy['focus'] ?? '')) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
-    return '<section class="block"><h2>' . reportE($title) . '</h2>' . $facts . $table . '</section>';
+        . reportE((string) ($copy['focus'] ?? '')) . '</th><th>' . reportE($colScore) . '</th><th>' . reportE($colWords) . '</th></tr></thead><tbody>' . $rows . '</tbody></table>';
+
+    $extra = '';
+    if (!empty($aio['present']) && trim((string) ($aio['excerpt'] ?? '')) !== '') {
+        $aiLabel = ['es' => 'Extracto AI Overview: ', 'en' => 'AI Overview excerpt: ', 'pt' => 'Resumo AI Overview: '][$lang] ?? 'Extracto AI Overview: ';
+        $extra .= '<p class="muted" style="margin:8px 0 0">' . reportE($aiLabel . ersClip((string) $aio['excerpt'], 260)) . '</p>';
+    }
+    $paaList = [];
+    foreach (array_slice(is_array($pack['peopleAlsoAsk'] ?? null) ? $pack['peopleAlsoAsk'] : [], 0, 4) as $qItem) {
+        $qt = trim(is_array($qItem) ? (string) ($qItem['question'] ?? $qItem['title'] ?? '') : (string) $qItem);
+        if ($qt !== '') {
+            $paaList[] = '<li>' . reportE($qt) . '</li>';
+        }
+    }
+    if ($paaList !== []) {
+        $paaTitle = ['es' => 'Preguntas frecuentes en Google (People Also Ask)', 'en' => 'People Also Ask on Google', 'pt' => 'Perguntas frequentes no Google'][$lang] ?? 'Preguntas frecuentes en Google';
+        $extra .= '<p style="margin:10px 0 4px;font-weight:600;font-size:12px">' . reportE($paaTitle) . '</p><ul class="done">' . implode('', $paaList) . '</ul>';
+    }
+
+    return '<section class="block"><h2>' . reportE($title) . '</h2>' . $facts . $table . $extra . '</section>';
 }
 
 function reportPsiBlock(array $dossier, string $lang): string

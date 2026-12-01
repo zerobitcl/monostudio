@@ -12,7 +12,7 @@ if (!defined('ERS_LIBRARY')) {
     exit;
 }
 
-const REPORT_CLIENT_VERSION = '2026.11.29-intel';
+const REPORT_CLIENT_VERSION = '2026.12.01-serp';
 
 function reportClientCopy(string $lang): array
 {
@@ -929,9 +929,21 @@ function reportClientVisibility(array $dossier, string $lang): string
         $list = $names === [] ? (string) $last : implode(', ', $names) . ' ' . $conj . ' ' . $last;
         $versus = sprintf((string) ($copy['rivals'] ?? '%s'), $list);
     }
+    $paaItems = '';
+    foreach (array_slice(is_array($pack['peopleAlsoAsk'] ?? null) ? $pack['peopleAlsoAsk'] : [], 0, 4) as $qItem) {
+        $qt = trim(is_array($qItem) ? (string) ($qItem['question'] ?? $qItem['title'] ?? '') : (string) $qItem);
+        if ($qt !== '') {
+            $paaItems .= '<li>' . reportE($qt) . '</li>';
+        }
+    }
+    $paaBlock = '';
+    if ($paaItems !== '') {
+        $paaHead = ['es' => 'Preguntas reales que hacen sus potenciales clientes en Google:', 'en' => 'Real questions potential customers ask on Google:', 'pt' => 'Perguntas reais que clientes fazem no Google:'][$lang] ?? 'Preguntas reales que hacen sus potenciales clientes en Google:';
+        $paaBlock = '<p style="margin-top:10px"><strong>' . reportE($paaHead) . '</strong></p><ul class="done">' . $paaItems . '</ul>';
+    }
     return '<section class="block"><h2>' . reportE($title) . '</h2><article class="vis"><p>'
         . reportE($map) . '</p><p>' . reportE($ai) . '</p><p>' . reportE($rankLine) . '</p><p>'
-        . reportE($versus) . '</p></article></section>';
+        . reportE($versus) . '</p>' . $paaBlock . '</article></section>';
 }
 
 function reportClientRender(array $m): string

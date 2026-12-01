@@ -62,9 +62,17 @@ function seoAuditRepoFile(string $dataDir, string $host): string
     return $dataDir . '/seo-repo-' . md5($host) . '.json';
 }
 
-function seoAuditCursorFile(string $dataDir, string $host): string
+function seoAuditNormalizeFocus(string $raw): string
 {
-    return $dataDir . '/seo-cursor-' . md5($host) . '.json';
+    $v = strtolower(trim($raw));
+    return in_array($v, ['seo', 'cro', 'integral'], true) ? $v : 'integral';
+}
+
+function seoAuditCursorFile(string $dataDir, string $host, string $focus = 'integral'): string
+{
+    $focus = seoAuditNormalizeFocus($focus);
+    $suffix = $focus === 'integral' ? '' : '-' . $focus;
+    return $dataDir . '/seo-cursor-' . md5($host) . $suffix . '.json';
 }
 
 function seoAuditAppliedFile(string $dataDir, string $host): string
@@ -1438,11 +1446,24 @@ function seoAuditSanitizeCursor(array $raw, string $host, array $knownUrls, arra
     ];
 }
 
-function seoAuditFallbackPlan(array $sprint, array $dossier = []): array
+function seoAuditFallbackPlan(array $sprint, array $dossier = [], string $focus = 'integral'): array
 {
+    $focus = seoAuditNormalizeFocus($focus);
     $acciones = [];
     $cursor = [];
-    foreach (array_slice($sprint, 0, 6) as $finding) {
+    $ordered = $sprint;
+    if ($focus === 'cro') {
+        usort($ordered, static function ($a, $b) {
+            $score = static fn ($f) => in_array((string) ($f['category'] ?? ''), ['conversion', 'local'], true) ? 2 : 1;
+            return $score($b) <=> $score($a);
+        });
+    } elseif ($focus === 'seo') {
+        usort($ordered, static function ($a, $b) {
+            $score = static fn ($f) => in_array((string) ($f['category'] ?? ''), ['index', 'demand', 'onpage', 'geo', 'speed'], true) ? 2 : 1;
+            return $score($b) <=> $score($a);
+        });
+    }
+    foreach (array_slice($ordered, 0, 6) as $finding) {
         if (!is_array($finding)) {
             continue;
         }
@@ -1506,14 +1527,16 @@ function seoAuditFallbackPlan(array $sprint, array $dossier = []): array
     ];
 }
 
-function seoAuditFingerprint(array $dossier, string $serpStamp = ''): string
+function seoAuditFingerprint(array $dossier, string $serpStamp = '', string $focus = 'integral'): string
 {
+    $focus = seoAuditNormalizeFocus($focus);
     return md5(
         (string) ($dossier['fingerprint'] ?? '')
         . '|' . SEO_AUDIT_VERSION
         . '|' . DOSSIER_VERSION
         . '|serp:' . $serpStamp
         . '|plan:' . SEO_AUDIT_PLAN_SCHEMA
+        . ($focus !== 'integral' ? '|focus:' . $focus : '')
     );
 }
 
@@ -1533,6 +1556,28 @@ function seoAuditSerpPacks(array $dossier): array
 {
     $out = [];
     $seen = [];
+    $source = is_array($dossier['serpPacks'] ?? null) && $dossier['serpPacks'] !== []
+        ? $dossier['serpPacks']
+        : [];
+    if ($source !== []) {
+        foreach ($source as $serp) {
+            if (!is_array($serp)) {
+                continue;
+            }
+            $keyword = trim((string) ($serp['keyword'] ?? ''));
+            if ($keyword === '') {
+                continue;
+            }
+            $key = strtolower($keyword) . '|' . (int) ($serp['locationCode'] ?? 0);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $serp['path'] = (string) ($serp['path'] ?? '/');
+            $out[] = $serp;
+        }
+        return $out;
+    }
     foreach ($dossier['pages'] ?? [] as $page) {
         if (!is_array($page) || !is_array($page['serp'] ?? null)) {
             continue;
@@ -2722,11 +2767,24 @@ function seoAuditAssembleCursorPrompt(
     array $dossier,
     array $cards,
     string $delta,
-    bool $codeChanged
+    bool $codeChanged,
+    string $focus = 'integral'
 ): string {
+    $focus = seoAuditNormalizeFocus($focus);
+    $modeTitle = match ($focus) {
+        'seo' => 'Plan Maestro Tráfico Orgánico (SEO + IA/GEO)',
+        'cro' => 'Plan Maestro de Conversión y Clientes (CRO)',
+        default => 'Plan Maestro Integral (SEO + IA/GEO + CRO)',
+    };
+    $modeGoal = match ($focus) {
+        'seo' => 'Objetivo principal: capturar el máximo de clics desde Google Search y citas en respuestas de IA (AI Overview, ChatGPT, Perplexity) superando al Top 3 actual.',
+        'cro' => 'Objetivo principal: maximizar clics a WhatsApp, llamadas y envíos de formulario desde las visitas que ya llegan a las páginas comerciales, sin perder las keywords posicionadas.',
+        default => 'Objetivo principal: aumentar los clics desde Google/IA y convertir esas visitas en clientes reales (WhatsApp, llamadas, formularios).',
+    };
     $parts = [];
-    $parts[] = "# Plan Maestro de Implementación SEO + GEO + CRO — {$host}\n"
-        . "Actuá como Arquitecto Frontend/Backend Senior ejecutando este sprint sobre `{$host}`.\n\n"
+    $parts[] = "# {$modeTitle} — {$host}\n"
+        . "Actuá como Arquitecto Frontend/Backend Senior ejecutando este sprint sobre `{$host}`.\n"
+        . "{$modeGoal}\n\n"
         . "## Stack Técnico Obligatorio\n"
         . "- **HTML5 semántico estricto:** un único `<h1>` por URL, jerarquía ordenada `<h2>` → `<h3>` sin saltos, marcado limpio.\n"
         . "- **CSS3 nativo mobile-first** y **Vanilla JavaScript modular** (cero dependencias externas, cero peso innecesario).\n"
@@ -2948,16 +3006,23 @@ function seoAuditRepoExcerpt(array $repo, array $findings, array $cards = []): s
 }
 
 /** Commit, HTML y Dossier iguales al plan guardado: no gastar otra redacción. */
-function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
+function seoAuditSameInputsPlan(string $dataDir, string $host, string $focus = 'integral'): ?array
 {
-    $cacheFile = seoAuditCursorFile($dataDir, $host);
+    $focus = seoAuditNormalizeFocus($focus);
+    $cacheFile = seoAuditCursorFile($dataDir, $host, $focus);
     $cached = gscReadJson($cacheFile, []);
     if (
         ($cached['host'] ?? '') !== $host
         || !is_array($cached['insights'] ?? null)
         || ($cached['version'] ?? '') !== SEO_AUDIT_VERSION
         || ($cached['narrative'] ?? '') === 'fallback'
+        || seoAuditNormalizeFocus((string) ($cached['focus'] ?? 'integral')) !== $focus
     ) {
+        return null;
+    }
+    require_once dirname(__DIR__) . '/services/DataForSeoService.php';
+    $dfs = new DataForSeoService($dataDir);
+    if ($dfs->isConfigured() && !dossierHasValidSerp($dataDir, $host)) {
         return null;
     }
 
@@ -2971,7 +3036,7 @@ function seoAuditSameInputsPlan(string $dataDir, string $host): ?array
     $kwAt = (int) ($kw['fetchedAt'] ?? 0);
     $serpStamp = seoAuditSerpStamp($dataDir, $host);
     $dossier = dossierRead($dataDir, $host);
-    $fingerprint = seoAuditFingerprint($dossier, $serpStamp);
+    $fingerprint = seoAuditFingerprint($dossier, $serpStamp, $focus);
     $same = $commitSha !== ''
         && $commitSha === (string) ($cached['commitSha'] ?? '')
         && $domStamp > 0
@@ -3039,10 +3104,11 @@ function seoAuditCodeDeltaBlock(array $repo, string $prevSha): string
     return implode("\n", $lines);
 }
 
-function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false): array
+function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, string $focus = 'integral'): array
 {
+    $focus = seoAuditNormalizeFocus($focus);
     // $fresh pide otra redacción, pero con el mismo commit y el mismo HTML sale el mismo plan.
-    $unchanged = seoAuditSameInputsPlan($dataDir, $host);
+    $unchanged = seoAuditSameInputsPlan($dataDir, $host, $focus);
     if ($unchanged !== null) {
         return $unchanged;
     }
@@ -3063,7 +3129,7 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false): 
     }
     $domProgress = $dossier['domProgress'] ?? ['done' => 0, 'total' => 0, 'complete' => false];
     if ((int) ($domProgress['done'] ?? 0) === 0) {
-        throw new RuntimeException('Todavía no hay HTML scrapeado. Pulsá “Continuar lote” al menos una vez.');
+        throw new RuntimeException('Todavía no hay HTML scrapeado. Pulsá “Sincronizar sitio” o “Releer HTML” al menos una vez.');
     }
 
     // Los buckets deterministas entran directo. La lectura IA de keywords queda fuera de este plan.
@@ -3077,9 +3143,9 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false): 
     $findings = seoAuditFilterFindings($allFindings, $dataDir, $host);
     $appliedIds = array_keys(seoAuditAppliedMaps($dataDir, $host)['findingStatus']);
     $sprint = findingsDecant($findings, $appliedIds, $dossier);
-    $fingerprint = seoAuditFingerprint($dossier, $serpStamp);
+    $fingerprint = seoAuditFingerprint($dossier, $serpStamp, $focus);
 
-    $cacheFile = seoAuditCursorFile($dataDir, $host);
+    $cacheFile = seoAuditCursorFile($dataDir, $host, $focus);
     $cached = gscReadJson($cacheFile, []);
     if (
         !$fresh
@@ -3088,6 +3154,7 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false): 
         && is_array($cached['insights'] ?? null)
         && ($cached['version'] ?? '') === SEO_AUDIT_VERSION
         && ($cached['planSchema'] ?? '') === SEO_AUDIT_PLAN_SCHEMA
+        && seoAuditNormalizeFocus((string) ($cached['focus'] ?? 'integral')) === $focus
     ) {
         $cached['cached'] = true;
         $cached['stale'] = false;
@@ -3147,9 +3214,22 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false): 
         $parts[] = $repoExcerpt;
     }
 
+    $focusDirective = match ($focus) {
+        'seo' => "\n\n### MODO ACTIVO: SOLO TRÁFICO ORGÁNICO (SEO + IA/GEO)\n"
+            . "- Concentrá el 100% de las 5–7 acciones en **maximizar clics desde Google Search y citas en IA (AI Overview / ChatGPT / Perplexity)**.\n"
+            . "- Priorizá: indexación de URLs públicas bloqueadas, `sitemap.xml`, `robots.txt` + `llms.txt`, reescritura de `<title>`/`<meta description>` para posiciones 4–20 y CTR bajo, bloques *answer-first* (40–60 palabras bajo `<h2>`), tablas comparativas HTML reales vs Top 3 de DataForSEO, `FAQPage` con las preguntas textuales de *People Also Ask*, grafo JSON-LD con `@id` y Core Web Vitals móviles.\n"
+            . "- No gastes cupos en rediseños visuales puramente estéticos o botones de WhatsApp salvo que afecten velocidad o indexación.",
+        'cro' => "\n\n### MODO ACTIVO: CONVERSIÓN Y CLIENTES (CRO)\n"
+            . "- Concentrá el 100% de las 5–7 acciones en **convertir las visitas actuales en leads reales (WhatsApp, llamadas, formularios)**.\n"
+            . "- Priorizá: rediseño del Hero *above-the-fold* en móvil (390px) con propuesta de valor clara y CTAs de WhatsApp/llamada visibles sin scroll, barra sticky móvil de contacto rápido, reducción de fricción en formularios, prueba social verificable usando calificación y reseñas reales de Google Maps (SOLO si `google_maps` está conectado), comparativas de servicio/precio o calculadoras ligeras en Vanilla JS, e instrumentación de eventos GA4 (`click_whatsapp`, `phone_click`, `generate_lead`) si faltan.\n"
+            . "- Mantené intactas las keywords `PROTEGER` para no perder tráfico orgánico mientras subís la tasa de contacto.",
+        default => "\n\n### MODO ACTIVO: INTEGRAL (TRÁFICO SEO/IA + CONVERSIÓN)\n"
+            . "- Equilibrá las 3 capas para traer más clics calificados desde Google/IA y convertirlos en contactos comerciales.",
+    };
+
     $system = <<<TXT
 Sos el Director de Crecimiento SEO Técnico + GEO/AEO + CRO de Mono Studio OS.
-Tu misión es cruzar TODAS las fuentes reales del JSON unificado (`gsc`, `ga4`, `dataforseo`, `google_maps`, `pagespeed`, más `Page SEO Cards` y `HTML/Repo`) para entregar un Plan de Mejoras competitivo, accionable y de máximo retorno comercial.
+Tu misión es cruzar TODAS las fuentes reales del JSON unificado (`gsc`, `ga4`, `dataforseo`, `google_maps`, `pagespeed`, más `Page SEO Cards` y `HTML/Repo`) para entregar un Plan de Mejoras competitivo, accionable y de máximo retorno comercial.{$focusDirective}
 
 ### SÍNTESIS CRUZADA OBLIGATORIA EN 3 CAPAS
 Razoná conectando las 5 fuentes y clasificá cada acción en su capa exacta (`layer`):
@@ -3221,13 +3301,13 @@ TXT;
     }
 
     if (!is_array($raw)) {
-        $raw = seoAuditFallbackPlan($sprint, $dossier);
+        $raw = seoAuditFallbackPlan($sprint, $dossier, $focus);
         $narrative = 'fallback';
     }
 
     $plan = seoAuditSanitizePlan($raw, $sprint, $host, $urls, $repo['paths'] ?? []);
     if ($plan['top_acciones'] === [] && $sprint !== []) {
-        $plan = seoAuditSanitizePlan(seoAuditFallbackPlan($sprint, $dossier), $sprint, $host, $urls, $repo['paths'] ?? []);
+        $plan = seoAuditSanitizePlan(seoAuditFallbackPlan($sprint, $dossier, $focus), $sprint, $host, $urls, $repo['paths'] ?? []);
         $narrative = 'fallback';
     }
     $insights = $plan;
@@ -3273,13 +3353,15 @@ TXT;
         $dossier,
         $pageCards,
         $delta,
-        $codeChanged
+        $codeChanged,
+        $focus
     );
     $out = [
         'ok' => true,
         'cached' => false,
         'stale' => false,
         'host' => $host,
+        'focus' => $focus,
         'model' => $cfg['model'],
         'thinkingLevel' => $cfg['thinkingLevel'] ?? ERS_GEMINI_DEFAULT_THINKING,
         'narrative' => $narrative,
@@ -3362,18 +3444,11 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
     }
 
     $serp = [];
-    $seen = [];
-    foreach ($dossier['pages'] ?? [] as $page) {
-        if (!is_array($page) || !is_array($page['serp'] ?? null)) {
-            continue;
-        }
-        $pack = $page['serp'];
+    foreach (seoAuditSerpPacks($dossier) as $pack) {
         $keyword = trim((string) ($pack['keyword'] ?? ''));
-        $sig = strtolower($keyword) . '|' . (int) ($pack['locationCode'] ?? 0);
-        if ($keyword === '' || isset($seen[$sig])) {
+        if ($keyword === '') {
             continue;
         }
-        $seen[$sig] = true;
         $rows = [];
         foreach (array_slice(is_array($pack['comparison']['rows'] ?? null) ? $pack['comparison']['rows'] : [], 0, 4) as $row) {
             if (!is_array($row)) {
@@ -3413,7 +3488,7 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
             ],
             'peopleAlsoAsk' => $paa,
             'rows' => $rows,
-            'path' => (string) ($page['path'] ?? ''),
+            'path' => (string) ($pack['path'] ?? '/'),
         ];
         if (count($serp) >= 3) {
             break;
@@ -3433,6 +3508,14 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
             'impressions' => (int) ($page['impressions'] ?? 0),
             'ctr' => (float) ($page['ctr'] ?? 0),
             'position' => (float) ($page['position'] ?? 0),
+            'deltaClicks' => (int) ($page['deltaClicks'] ?? 0),
+            'indexTone' => (string) ($page['indexTone'] ?? ''),
+            'indexLabel' => (string) ($page['indexLabel'] ?? ''),
+            'indexReason' => (string) ($page['indexReason'] ?? ''),
+            'lastCrawl' => (string) ($page['lastCrawl'] ?? ''),
+            'error' => (string) ($page['error'] ?? ''),
+            'thermometer' => (string) ($page['thermometer'] ?? ''),
+            'topQueries' => array_slice(is_array($page['topQueries'] ?? null) ? $page['topQueries'] : [], 0, 3),
             'sessions' => (int) ($page['ga']['sessions'] ?? 0),
             'keyEvents' => (int) ($page['ga']['keyEvents'] ?? 0),
             'contacts' => (int) ($contacts['whatsapp'] ?? 0) + (int) ($contacts['llamada'] ?? 0) + (int) ($contacts['formulario'] ?? 0) + (int) ($contacts['email'] ?? 0),
@@ -3469,8 +3552,20 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
     $geo = is_array($dossier['geo'] ?? null) ? $dossier['geo'] : [];
     $prefs = dossierHostPrefs($dataDir, (string) ($dossier['host'] ?? ''));
     $repo = is_array($dossier['repo'] ?? null) ? $dossier['repo'] : [];
+    $ga = is_array($dossier['ga'] ?? null) ? $dossier['ga'] : null;
     return [
         'serp' => $serp,
+        'ga' => $ga !== null ? [
+            'ok' => true,
+            'property' => (string) ($ga['property'] ?? ''),
+            'sessions' => (int) ($ga['totals']['sessions'] ?? 0),
+            'prevSessions' => (int) ($ga['previous']['sessions'] ?? 0),
+            'organicSessions' => (int) ($ga['organic']['sessions'] ?? 0),
+            'keyEvents' => (int) ($ga['keyEvents'] ?? 0),
+            'contacts' => (int) ($ga['contacts'] ?? 0),
+            'hasKeyEvents' => !empty($ga['hasKeyEvents']),
+            'contactBreakdown' => is_array($ga['contactBreakdown'] ?? null) ? $ga['contactBreakdown'] : [],
+        ] : ['ok' => false, 'property' => (string) ($prefs['ga4Property'] ?? '')],
         'geo' => [
             'fetchedAt' => (int) ($geo['fetchedAt'] ?? 0),
             'robotsOk' => !empty($geo['robots']['ok']),
@@ -3497,8 +3592,9 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
     ];
 }
 
-function seoAuditStatus(string $dataDir, string $host, string $repoRaw = ''): array
+function seoAuditStatus(string $dataDir, string $host, string $repoRaw = '', string $focus = 'integral'): array
 {
+    $focus = seoAuditNormalizeFocus($focus);
     $site = gscReadJson(gscHostCacheFile($dataDir, $host), []);
     $hasSite = ($site['host'] ?? '') === $host;
     $urls = seoAuditInventoryUrls($hasSite ? $site : [], $host);
@@ -3518,8 +3614,13 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = ''): ar
             || $repoSha !== ''
         );
 
-    $cursor = gscReadJson(seoAuditCursorFile($dataDir, $host), []);
+    $cursor = gscReadJson(seoAuditCursorFile($dataDir, $host, $focus), []);
     $hasCursor = ($cursor['host'] ?? '') === $host && is_array($cursor['insights'] ?? null);
+    $availableModes = [];
+    foreach (['integral', 'seo', 'cro'] as $mKey) {
+        $mData = $mKey === $focus ? $cursor : gscReadJson(seoAuditCursorFile($dataDir, $host, $mKey), []);
+        $availableModes[$mKey] = ($mData['host'] ?? '') === $host && is_array($mData['insights'] ?? null);
+    }
 
     $kw = gscKeywordsCached($dataDir, $host);
     $kwAi = $kw !== []
@@ -3534,7 +3635,7 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = ''): ar
     }
     $findings = seoAuditFilterFindings($allFindings, $dataDir, $host);
     $serpStamp = seoAuditSerpStamp($dataDir, $host);
-    $fingerprint = seoAuditFingerprint($dossier, $serpStamp);
+    $fingerprint = seoAuditFingerprint($dossier, $serpStamp, $focus);
     $appliedItems = seoAuditReadApplied($dataDir, $host)['items'];
 
     $planSha = (string) ($cursor['commitSha'] ?? '');
@@ -3551,6 +3652,35 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = ''): ar
     }
 
     $gh = seoAuditLoadGithubConfig();
+    require_once dirname(__DIR__) . '/services/DataForSeoService.php';
+    $dfsService = new DataForSeoService($dataDir);
+    $serpFile = gscReadJson(dossierSerpFile($dataDir, $host), []);
+    $serpConfigured = $dfsService->isConfigured();
+    $serpError = ($serpFile['host'] ?? '') === $host ? (string) ($serpFile['error'] ?? '') : '';
+    $prefs = dossierHostPrefs($dataDir, $host);
+    $autoLoc = null;
+    if ((int) ($prefs['locationCode'] ?? 0) <= 0) {
+        $gbpAddr = trim((string) ($dossier['gbp']['formattedAddress'] ?? ''));
+        if ($gbpAddr !== '' && $serpConfigured) {
+            $pid = dossierProjectId($host);
+            if ($pid !== '') {
+                $autoLoc = $dfsService->detectLocationFromAddress($pid, $gbpAddr);
+            }
+        }
+    }
+    $diagSite = is_array($site['diagnostics'] ?? null) ? $site['diagnostics'] : [];
+    $sitemapUrl = (string) ($prefs['sitemapUrl'] ?: ($diagSite['sitemapUrl'] ?? ''));
+    $sitemapCount = (int) ($diagSite['fromSitemap'] ?? 0);
+    if ($sitemapCount === 0) {
+        $smCache = gscReadJson(dossierSitemapFile($dataDir, $host), []);
+        if (($smCache['host'] ?? '') === $host && is_array($smCache['urls'] ?? null)) {
+            $sitemapCount = count($smCache['urls']);
+            if ($sitemapUrl === '') {
+                $sitemapUrl = (string) ($smCache['sitemap'] ?? '');
+            }
+        }
+    }
+    $gemCfg = ersLoadGeminiConfig();
     $coverage = is_array($dossier['sources'] ?? null) ? $dossier['sources'] : [
         'gsc' => false, 'ga4' => false, 'keyEvents' => false, 'psi' => false, 'dom' => false, 'repo' => false, 'keywords' => false, 'gbp' => false,
     ];
@@ -3562,7 +3692,26 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = ''): ar
     return [
         'ok' => true,
         'host' => $host,
+        'focus' => $focus,
+        'availableModes' => $availableModes,
         'siteReady' => $hasSite && $urls !== [],
+        'geminiConfigured' => ($gemCfg['apiKey'] ?? '') !== '',
+        'serpConfigured' => $serpConfigured,
+        'serpError' => $serpError,
+        'serpLocation' => [
+            'configuredCode' => (int) ($prefs['locationCode'] ?? 0),
+            'autoCode' => (int) ($autoLoc['location_code'] ?? 0),
+            'autoLabel' => (string) ($autoLoc['label'] ?? ($serpFile['locationLabel'] ?? '')),
+            'effectiveCode' => (int) (($prefs['locationCode'] ?? 0) ?: ($autoLoc['location_code'] ?? 0) ?: ($serpFile['locationCode'] ?? DOSSIER_SERP_CHILE)),
+            'effectiveLabel' => (string) (($serpFile['locationLabel'] ?? '') ?: ($autoLoc['label'] ?? 'Chile')),
+        ],
+        'sitemap' => [
+            'url' => $sitemapUrl,
+            'source' => (string) ($diagSite['sitemapSource'] ?? ''),
+            'count' => $sitemapCount,
+            'error' => (string) ($diagSite['sitemapError'] ?? ''),
+            'ok' => $sitemapUrl !== '' && $sitemapCount > 0,
+        ],
         'dom' => [
             'done' => $domProgress['done'],
             'failed' => $domProgress['failed'],
@@ -3691,7 +3840,8 @@ try {
             seoAuditJson(['error' => 'Indica el dominio del cliente'], 400);
         }
         $repo = (string) ($_GET['repo'] ?? '');
-        seoAuditJson(seoAuditStatus($dataDir, $host, $repo));
+        $focus = seoAuditNormalizeFocus((string) ($_GET['focus'] ?? 'integral'));
+        seoAuditJson(seoAuditStatus($dataDir, $host, $repo, $focus));
     }
 
     if ($action === 'dom-batch') {
@@ -3745,7 +3895,8 @@ try {
             seoAuditJson(['error' => 'Indica el dominio del cliente'], 400);
         }
         $fresh = in_array((string) ($input['fresh'] ?? ''), ['1', 'true'], true) || ($input['fresh'] ?? null) === true;
-        seoAuditJson(seoAuditRunCursor($dataDir, $host, $fresh));
+        $focus = seoAuditNormalizeFocus((string) ($input['focus'] ?? 'integral'));
+        seoAuditJson(seoAuditRunCursor($dataDir, $host, $fresh, $focus));
     }
 
     if ($action === 'radiografia') {

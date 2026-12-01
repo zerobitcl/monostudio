@@ -470,8 +470,8 @@ class SeoAuditModule {
     return data;
   }
 
-  static status(host, repo = "") {
-    const qs = `action=status&host=${encodeURIComponent(host)}&repo=${encodeURIComponent(repo || "")}&_=${Date.now()}`;
+  static status(host, repo = "", focus = "integral") {
+    const qs = `action=status&host=${encodeURIComponent(host)}&repo=${encodeURIComponent(repo || "")}&focus=${encodeURIComponent(focus || "integral")}&_=${Date.now()}`;
     return fetch(`${SeoAuditModule.API}?${qs}`, {
       cache: "no-store",
       headers: { Accept: "application/json" },
@@ -505,12 +505,12 @@ class SeoAuditModule {
     }).then((res) => SeoAuditModule.#read(res, "batch"));
   }
 
-  static cursorAudit(host, fresh = false) {
+  static cursorAudit(host, fresh = false, focus = "integral") {
     return fetch(`${SeoAuditModule.API}?action=cursor-audit`, {
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ host, fresh }),
+      body: JSON.stringify({ host, fresh, focus }),
     }).then((res) => SeoAuditModule.#read(res, "plan"));
   }
 
@@ -821,55 +821,6 @@ class SeoStore {
     const at = Number(data?.fullFetchedAt || data?.fetchedAt || 0);
     if (!at) return null;
     return Math.max(0, (Date.now() / 1000 - at) / 3600);
-  }
-}
-
-/* ------------------------------------------------------------
-   Copiloto Gemini
-   ------------------------------------------------------------ */
-class ChatModule {
-  static API = "./api/gemini.php";
-  static ACTIONS = "./api/actions.php";
-
-  static async status() {
-    const res = await fetch(ChatModule.API, { headers: { Accept: "application/json" }, cache: "no-store" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Gemini status ${res.status}`);
-    return data;
-  }
-
-  static async send(message, history, context) {
-    const res = await fetch(ChatModule.API, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ message, history, context }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Gemini ${res.status}`);
-    return data;
-  }
-
-  static async runAction(tool, args, { confirmed = false } = {}) {
-    const res = await fetch(ChatModule.ACTIONS, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ action: tool, args, confirmed, actor: "user" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) throw new Error(data.error || `Acción falló (${res.status})`);
-    return data;
-  }
-
-  static async audit(limit = 30, clientId = "") {
-    const q = new URLSearchParams({ action: "audit", limit: String(limit) });
-    if (clientId) q.set("clientId", clientId);
-    const res = await fetch(`${ChatModule.ACTIONS}?${q}`, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "No se pudo leer el audit");
-    return data.entries || [];
   }
 }
 
@@ -1270,15 +1221,11 @@ class AppController {
     this.gbpBusy = false;
     this.auditBusy = false;
     this.auditAutoLoop = false;
+    this.auditFocus = localStorage.getItem("monoStudio.auditFocus") || "integral";
     /** Radiografía 7d por host (caché API). */
     this.radiografiaData = new Map();
     this.radiografiaBusy = false;
     this.reportBusy = false;
-    this.chatOpen = false;
-    this.chatBusy = false;
-    this.chatHistory = [];
-    this.chatPending = [];
-    this.chatFocusClientId = null;
     this.geminiConfigured = null;
 
     this.isLite = AppController.isLiteDevice();
@@ -1300,7 +1247,10 @@ class AppController {
       "panelClients", "panelSeo",
       "btnModuleClients", "btnModuleSeo",
       "clientSearch",
-      "seoSticky", "seoStickyName", "seoStickyHost", "seoGaChip",
+      "seoSticky", "seoStickyName", "seoStickyHost",
+      "connectionsGrid", "gaPanel", "gaBadge", "gaMeta", "gaBody", "gaConnectWrap", "gaQuickSelect", "btnGaQuickSave", "gaQuickHint",
+      "autoHealthBar", "sitemapHealthBadge", "sitemapHealthText", "btnSitemapEdit", "serpLocationText", "btnSerpCityEdit",
+      "reportMenu", "auditFocusToggle", "sprintFold", "sprintFoldSummary", "techDrawer",
       "seoSitewide", "pageBoard",
       "cursorAuditScore", "btnAuditNext",
       "statBilling", "statBillingValue", "statBillingMeta",
@@ -1351,15 +1301,12 @@ class AppController {
       "reviewModal", "reviewBody", "btnReviewDone", "reviewBanner", "reviewBannerText",
       "exportModal", "exportText", "agendaDismissed", "agendaDismissedCount",
       "notebookTitle", "notebookSite", "notebookList", "notebookWatches", "notebookEmpty", "notebookForm", "notebookBody",
-      "btnNotebookChat",
       "clientDrawer", "clientDrawerBackdrop", "clientDrawerTitle", "clientDrawerMeta", "clientDrawerBody",
       "btnClientDrawerClose", "btnClientDrawerEdit", "btnClientDrawerSeo", "btnClientDrawerPaid",
       "clientDrawerContact", "clientDrawerWa", "clientDrawerCall",
       "clientDrawerBilling", "clientDrawerSeo", "clientDrawerSpark", "clientDrawerWork",
       "clientDrawerWatches", "clientDrawerNotes", "clientDrawerEmpty", "clientDrawerNoteForm", "clientDrawerNoteBody",
       "nodeTooltip", "toast",
-      "btnChatOpen", "chatDrawer", "chatBackdrop", "chatMessages", "chatPending", "chatForm", "chatInput",
-      "chatSend", "chatContextLabel", "chatHint", "btnChatClose", "btnChatClear", "btnChatAudit",
     ];
     const dom = {};
     ids.forEach((id) => {
@@ -1383,7 +1330,6 @@ class AppController {
     this.renderAll();
     this.timerId = setInterval(() => this.renderAgenda(), this.isLite ? TIMER_TICK_LITE_MS : TIMER_TICK_MS);
     this.warmSeo();
-    this.initChat();
   }
 
   applyRemoteStore(store) {
@@ -1406,25 +1352,6 @@ class AppController {
     } else if (this.notebookClientId && this.dom.notebookModal && !this.dom.notebookModal.hidden) {
       this.renderNotebook();
     }
-  }
-
-  async initChat() {
-    if (!this.dom.chatDrawer) return;
-    this.renderChatWelcome();
-    try {
-      const status = await ChatModule.status();
-      this.geminiConfigured = !!status.configured;
-      if (!this.geminiConfigured) {
-        this.dom.chatHint.textContent =
-          "Configurá ers/data/gemini.json (copiá gemini.example.json) con tu apiKey de Google AI Studio.";
-      } else {
-        this.dom.chatHint.textContent = `Modelo ${status.model || "gemini"} · cobros piden confirmación · audit log activo.`;
-      }
-    } catch {
-      this.geminiConfigured = false;
-      this.dom.chatHint.textContent = "No se pudo contactar la API del copiloto.";
-    }
-    this.updateChatContextLabel();
   }
 
   async persistState() {
@@ -1472,26 +1399,9 @@ class AppController {
         return;
       }
       this.closeSeoReport();
-      this.closeChat();
       this.closeClientProfile();
       AppController.MODALS.forEach((id) => this.closeModal(id));
     });
-
-    if (this.dom.btnChatOpen) {
-      this.dom.btnChatOpen.addEventListener("click", () => this.toggleChat());
-      this.dom.btnChatClose.addEventListener("click", () => this.closeChat());
-      this.dom.chatBackdrop.addEventListener("click", () => this.closeChat());
-      this.dom.btnChatClear.addEventListener("click", () => this.clearChat());
-      this.dom.btnChatAudit.addEventListener("click", () => this.showChatAudit());
-      this.dom.chatForm.addEventListener("submit", (e) => this.handleChatSubmit(e));
-      this.dom.chatInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          this.dom.chatForm.requestSubmit();
-        }
-      });
-      this.dom.chatPending.addEventListener("click", (e) => this.handleChatPendingClick(e));
-    }
 
     this.dom.clientForm.addEventListener("submit", (e) => this.handleClientSubmit(e));
     this.dom.clientForm.addEventListener("change", (e) => {
@@ -1505,16 +1415,6 @@ class AppController {
       this.clientQuery = this.dom.clientSearch.value.trim().toLowerCase();
       this.renderSwarm();
     });
-    if (this.dom.btnNotebookChat) {
-      this.dom.btnNotebookChat.addEventListener("click", () => {
-        const id = this.notebookClientId;
-        this.closeModal("notebookModal");
-        this.openChat(id);
-        const name = this.clients.find((c) => c.id === id)?.name || "este cliente";
-        this.dom.chatInput.value = `¿Cómo está ${name}? Revisá cobro, SEO y notas.`;
-        this.dom.chatInput.focus();
-      });
-    }
     this.dom.notebookList.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-delete-note]");
       if (btn) this.deleteNote(btn.dataset.deleteNote);
@@ -1608,10 +1508,47 @@ class AppController {
       this.motorSetTask(box.dataset.taskId, box.checked);
     });
     this.dom.btnSeoIndex.addEventListener("click", () => this.requestIndex(this.seoHost));
-    this.dom.btnClientReport.addEventListener("click", () => this.openClientReport({ variant: "client" }));
-    this.dom.btnStudioReport?.addEventListener("click", () => this.openClientReport({ variant: "studio" }));
+    this.dom.btnClientReport.addEventListener("click", () => {
+      if (this.dom.reportMenu) this.dom.reportMenu.open = false;
+      this.openClientReport({ variant: "client" });
+    });
+    this.dom.btnStudioReport?.addEventListener("click", () => {
+      if (this.dom.reportMenu) this.dom.reportMenu.open = false;
+      this.openClientReport({ variant: "studio" });
+    });
     this.dom.btnReportFresh?.addEventListener("click", () => this.openClientReport({ fresh: true, variant: this.reportVariant }));
-    this.dom.btnReportPdf.addEventListener("click", () => this.downloadClientReport());
+    this.dom.btnReportPdf.addEventListener("click", () => {
+      if (this.dom.reportMenu) this.dom.reportMenu.open = false;
+      this.downloadClientReport();
+    });
+    document.addEventListener("click", (e) => {
+      if (this.dom.reportMenu?.open && !this.dom.reportMenu.contains(e.target)) {
+        this.dom.reportMenu.open = false;
+      }
+    });
+    this.dom.btnGaQuickSave?.addEventListener("click", () => this.saveQuickGa4());
+    this.dom.btnSitemapEdit?.addEventListener("click", () => {
+      if (this.dom.techDrawer) this.dom.techDrawer.open = true;
+      if (this.dom.seoDiagDrawer) this.dom.seoDiagDrawer.open = true;
+      this.dom.gscSitemapUrl?.focus();
+      this.dom.gscSitemapUrl?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    this.dom.btnSerpCityEdit?.addEventListener("click", () => {
+      if (this.dom.techDrawer) this.dom.techDrawer.open = true;
+      if (this.dom.seoDiagDrawer) this.dom.seoDiagDrawer.open = true;
+      this.dom.gscLocationQuery?.focus();
+      this.dom.gscLocationQuery?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    this.dom.auditFocusToggle?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-audit-focus]");
+      if (!btn || this.auditBusy) return;
+      const next = btn.dataset.auditFocus;
+      if (!["integral", "seo", "cro"].includes(next) || next === this.auditFocus) return;
+      this.auditFocus = next;
+      localStorage.setItem("monoStudio.auditFocus", next);
+      this.syncAuditFocusButtons();
+      this.refreshAuditStatus();
+    });
     this.dom.growthList.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-growth-task]");
       if (btn) this.taskFromGrowth(Number(btn.dataset.growthTask));
@@ -1634,11 +1571,6 @@ class AppController {
     });
     this.dom.btnKwAi?.addEventListener("click", () => this.analyzeKeywords());
     this.dom.btnAuditNext?.addEventListener("click", () => this.generateCursorAudit());
-    this.dom.seoGaChip?.addEventListener("click", () => {
-      if (this.dom.seoDiagDrawer) this.dom.seoDiagDrawer.open = true;
-      this.dom.gscGa4Property?.focus();
-      this.dom.seoDiagDrawer?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
     this.dom.kwAi.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-kw-task]");
       if (btn) this.taskFromKeywordAction(Number(btn.dataset.kwTask));
@@ -1832,7 +1764,6 @@ class AppController {
 
     if (this.module === "clients") this.renderSwarm();
     if (this.module === "seo" && !silent) this.renderSeo();
-    this.updateChatContextLabel();
   }
 
   setView(view) {
@@ -1945,300 +1876,6 @@ class AppController {
       if (backdrop) backdrop.hidden = true;
       drawer._closeTimer = 0;
     }, 230);
-  }
-
-  /* ---------- Copiloto ---------- */
-  toggleChat() {
-    if (this.chatOpen) this.closeChat();
-    else this.openChat();
-  }
-
-  openChat(clientId = null) {
-    if (clientId) this.chatFocusClientId = clientId;
-    this.chatOpen = true;
-    this.openDrawer(this.dom.chatDrawer, this.dom.chatBackdrop);
-    this.dom.btnChatOpen.setAttribute("aria-expanded", "true");
-    this.updateChatContextLabel();
-    this.dom.chatInput.focus();
-  }
-
-  closeChat() {
-    this.chatOpen = false;
-    this.closeDrawer(this.dom.chatDrawer, this.dom.chatBackdrop);
-    this.dom.btnChatOpen.setAttribute("aria-expanded", "false");
-  }
-
-  clearChat() {
-    this.chatHistory = [];
-    this.chatPending = [];
-    this.dom.chatMessages.innerHTML = "";
-    this.dom.chatPending.hidden = true;
-    this.dom.chatPending.innerHTML = "";
-    this.renderChatWelcome();
-  }
-
-  renderChatWelcome() {
-    if (this.dom.chatMessages.children.length) return;
-    this.appendChatMessage(
-      "system",
-      "Preguntá por un cliente, pedí un check-in OK con nota, o un informe SEO. Las acciones de plata piden confirmación."
-    );
-  }
-
-  updateChatContextLabel() {
-    if (!this.dom.chatContextLabel) return;
-    const client = this.chatFocusClientId
-      ? this.clients.find((c) => c.id === this.chatFocusClientId)
-      : this.module === "seo"
-        ? this.clientForHost(this.seoHost)
-        : null;
-    const parts = [];
-    if (this.module === "today") parts.push("Hoy");
-    else if (this.module === "clients") parts.push("Clientes");
-    else parts.push("SEO");
-    if (client) parts.push(client.name);
-    else if (this.seoHost && this.module === "seo") parts.push(this.seoHost);
-    this.dom.chatContextLabel.textContent = parts.join(" · ") || "Ops general";
-  }
-
-  chatContext() {
-    const client = this.chatFocusClientId
-      ? this.clients.find((c) => c.id === this.chatFocusClientId)
-      : this.module === "seo"
-        ? this.clientForHost(this.seoHost)
-        : this.notebookClientId
-          ? this.clients.find((c) => c.id === this.notebookClientId)
-          : null;
-    const seoHosts = [
-      ...new Set(
-        this.clients
-          .flatMap((c) => GscModule.hostsOf(c))
-          .filter(Boolean)
-      ),
-    ];
-    return {
-      module: this.module,
-      clientId: client?.id || this.chatFocusClientId || "",
-      clientName: client?.name || "",
-      host: this.seoHost || (client ? GscModule.hostOf(client.siteUrl) : ""),
-      seoHosts,
-    };
-  }
-
-  appendChatMessage(role, text) {
-    const el = document.createElement("div");
-    const kind =
-      role === "user" ? "user" : role === "tools" ? "tools" : role === "system" ? "system" : "bot";
-    el.className = `chat-msg chat-msg--${kind}`;
-    if (kind === "bot") {
-      el.innerHTML = AppController.renderChatMarkdown(text);
-    } else {
-      el.textContent = text;
-    }
-    this.dom.chatMessages.appendChild(el);
-    this.dom.chatMessages.scrollTop = this.dom.chatMessages.scrollHeight;
-    return el;
-  }
-
-  /** Markdown mínimo y seguro para el chat (sin HTML crudo del modelo). */
-  static renderChatMarkdown(raw) {
-    const esc = (s) =>
-      String(s ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-
-    const inline = (s) =>
-      esc(s)
-        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-        .replace(/`([^`]+)`/g, "<code>$1</code>");
-
-    const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
-    const out = [];
-    let listOpen = false;
-
-    const closeList = () => {
-      if (listOpen) {
-        out.push("</ul>");
-        listOpen = false;
-      }
-    };
-
-    lines.forEach((line) => {
-      const trimmed = line.trim();
-      if (trimmed === "" || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-        closeList();
-        return;
-      }
-      if (/^###\s+/.test(trimmed)) {
-        closeList();
-        out.push(`<h4>${inline(trimmed.replace(/^###\s+/, ""))}</h4>`);
-        return;
-      }
-      if (/^##\s+/.test(trimmed)) {
-        closeList();
-        out.push(`<h3>${inline(trimmed.replace(/^##\s+/, ""))}</h3>`);
-        return;
-      }
-      if (/^#\s+/.test(trimmed)) {
-        closeList();
-        out.push(`<h3>${inline(trimmed.replace(/^#\s+/, ""))}</h3>`);
-        return;
-      }
-      if (/^[-*•]\s+/.test(trimmed)) {
-        if (!listOpen) {
-          out.push("<ul>");
-          listOpen = true;
-        }
-        out.push(`<li>${inline(trimmed.replace(/^[-*•]\s+/, ""))}</li>`);
-        return;
-      }
-      closeList();
-      out.push(`<p>${inline(trimmed)}</p>`);
-    });
-    closeList();
-    return out.join("") || `<p>${inline(raw)}</p>`;
-  }
-
-  setChatBusy(busy) {
-    this.chatBusy = busy;
-    this.dom.chatDrawer.classList.toggle("is-busy", busy);
-    this.dom.chatSend.disabled = busy;
-  }
-
-  renderChatPending() {
-    const box = this.dom.chatPending;
-    box.innerHTML = "";
-    if (!this.chatPending.length) {
-      box.hidden = true;
-      return;
-    }
-    box.hidden = false;
-    this.chatPending.forEach((item, index) => {
-      const card = document.createElement("div");
-      card.className = "chat-confirm";
-      const p = document.createElement("p");
-      p.textContent = item.label || item.tool;
-      const actions = document.createElement("div");
-      actions.className = "chat-confirm__actions";
-      const ok = document.createElement("button");
-      ok.type = "button";
-      ok.className = "btn btn--neon btn--sm";
-      ok.dataset.confirmIndex = String(index);
-      ok.textContent = "Confirmar";
-      const no = document.createElement("button");
-      no.type = "button";
-      no.className = "btn btn--ghost btn--sm";
-      no.dataset.rejectIndex = String(index);
-      no.textContent = "Cancelar";
-      actions.append(ok, no);
-      card.append(p, actions);
-      box.appendChild(card);
-    });
-  }
-
-  async handleChatSubmit(e) {
-    e.preventDefault();
-    const message = this.dom.chatInput.value.trim();
-    if (!message || this.chatBusy) return;
-    if (this.geminiConfigured === false) {
-      this.showToast("Configurá gemini.json primero");
-      return;
-    }
-
-    this.dom.chatInput.value = "";
-    this.appendChatMessage("user", message);
-    this.chatHistory.push({ role: "user", text: message });
-    this.setChatBusy(true);
-
-    try {
-      const data = await ChatModule.send(message, this.chatHistory.slice(0, -1), this.chatContext());
-      if (data.store) this.applyRemoteStore(data.store);
-
-      if (Array.isArray(data.tools) && data.tools.length) {
-        const lines = data.tools.map((t) => {
-          const mark = t.pending ? "⏳" : t.ok ? "✓" : "✗";
-          const err = !t.ok && t.error ? ` — ${t.error}` : "";
-          return `${mark} ${t.tool}${err}`;
-        });
-        this.appendChatMessage("tools", lines.join("\n"));
-      }
-
-      const reply = data.reply || "Listo.";
-      this.appendChatMessage("bot", reply);
-      this.chatHistory.push({ role: "model", text: reply });
-
-      if (Array.isArray(data.pending) && data.pending.length) {
-        this.chatPending = [...this.chatPending, ...data.pending];
-        this.renderChatPending();
-      }
-
-      if (Array.isArray(data.reports) && data.reports.length) {
-        const md = data.reports[data.reports.length - 1].markdown;
-        this.openMarkdownBrief(md, data.reports[data.reports.length - 1].tool || "Informe");
-      }
-    } catch (err) {
-      this.appendChatMessage("bot", err.message || "Error del copiloto");
-      this.showToast(err.message || "Error del copiloto", 4000);
-    } finally {
-      this.setChatBusy(false);
-    }
-  }
-
-  async handleChatPendingClick(e) {
-    const confirmBtn = e.target.closest("[data-confirm-index]");
-    const rejectBtn = e.target.closest("[data-reject-index]");
-    if (!confirmBtn && !rejectBtn) return;
-
-    const index = Number(
-      confirmBtn ? confirmBtn.dataset.confirmIndex : rejectBtn.dataset.rejectIndex
-    );
-    const item = this.chatPending[index];
-    if (!item) return;
-
-    if (rejectBtn) {
-      this.chatPending.splice(index, 1);
-      this.renderChatPending();
-      this.appendChatMessage("system", `Cancelado: ${item.label || item.tool}`);
-      return;
-    }
-
-    this.setChatBusy(true);
-    try {
-      const data = await ChatModule.runAction(item.tool, item.args || {}, { confirmed: true });
-      if (data.store) this.applyRemoteStore(data.store);
-      this.chatPending.splice(index, 1);
-      this.renderChatPending();
-      this.appendChatMessage("system", `Confirmado: ${item.label || item.tool}`);
-      this.showToast("Acción confirmada");
-    } catch (err) {
-      this.showToast(err.message || "No se pudo confirmar");
-    } finally {
-      this.setChatBusy(false);
-    }
-  }
-
-  async showChatAudit() {
-    this.setChatBusy(true);
-    try {
-      const entries = await ChatModule.audit(20, this.chatContext().clientId || "");
-      if (!entries.length) {
-        this.appendChatMessage("system", "Audit vacío todavía.");
-        return;
-      }
-      const lines = entries.slice(0, 12).map((row) => {
-        const when = row.ts ? new Date(row.ts).toLocaleString("es-CL") : "—";
-        const ok = row.ok === false ? "✗" : "✓";
-        const err = row.ok === false && row.error ? ` — ${row.error}` : "";
-        return `${ok} ${when} · ${row.actor || "?"} · ${row.tool || "?"}${err}`;
-      });
-      this.appendChatMessage("tools", lines.join("\n"));
-    } catch (err) {
-      this.showToast(err.message || "No se pudo leer el historial");
-    } finally {
-      this.setChatBusy(false);
-    }
   }
 
   setBriefMode(mode) {
@@ -3295,9 +2932,6 @@ class AppController {
     this.radioOpen = false;
     this.seoHost = host;
     localStorage.setItem(Store.KEYS.seoHost, host);
-    const client = this.clientForHost(host);
-    if (client) this.chatFocusClientId = client.id;
-    this.updateChatContextLabel();
     this.renderSeo();
     if (!SeoStore.get(host)) this.loadSeoHost(host);
     else {
@@ -3317,7 +2951,7 @@ class AppController {
     };
     if (host === this.seoHost) {
       this.dom.btnGscRefresh.disabled = true;
-      notice(fresh ? "1/4 Search Console completo…" : "Consultando Search Console…");
+      notice(fresh ? "1/5 Search Console completo…" : "Consultando Search Console…");
     }
     try {
       SeoStore.set(host, await GscModule.site(host, fresh));
@@ -3331,24 +2965,38 @@ class AppController {
       this.renderStats();
       this.renderAgenda();
     }
-    // Secuencial: Keywords → Maps → contexto GA4/PSI/Repo → status auditoría.
+    // Secuencial: Keywords → Maps → HTML (si falta) → contexto GA4/PSI/DataForSEO → status auditoría.
     if (fresh) {
-      notice("2/4 Keywords…");
+      notice("2/5 Keywords…");
       await this.loadKeywords(host, true);
-      notice("3/4 Google Maps…");
+      notice("3/5 Google Maps…");
       await this.loadGbpHost(host, true);
-      notice("4/4 Analytics, PageSpeed y repo…");
+      notice("4/5 Leyendo HTML del sitio…");
+      try {
+        const preStatus = await SeoAuditModule.status(host, this.githubRepoForHost(host), this.auditFocus);
+        if (!preStatus?.dom?.complete) {
+          let guard = 0;
+          do {
+            const batch = await SeoAuditModule.domBatch(host, false);
+            if (!batch.partial && batch.complete) break;
+            guard += 1;
+          } while (guard < 8 && this.seoHost === host);
+        }
+      } catch {
+        /* continúa con el contexto aunque el HTML quede parcial */
+      }
+      notice("5/5 Analytics, PageSpeed, DataForSEO y repo…");
       try {
         await SeoAuditModule.refreshContext(host, this.githubRepoForHost(host), true);
       } catch (err) {
         if (host === this.seoHost) {
-          this.showToast(err.message || "Contexto GA4/PSI incompleto", 4200);
+          this.showToast(err.message || "Contexto GA4/PSI/DataForSEO incompleto", 4200);
         }
       }
       await this.refreshAuditStatus();
       if (host === this.seoHost) {
         this.dom.seoNotice.hidden = true;
-        this.showToast("Sitio actualizado · frescura por fuente en el plan");
+        this.showToast("Sitio sincronizado · datos actualizados");
       }
     } else {
       this.loadGbpHost(host, false);
@@ -3794,8 +3442,11 @@ class AppController {
       return;
     }
     try {
-      const status = await SeoAuditModule.status(host, this.githubRepoForHost(host));
+      const status = await SeoAuditModule.status(host, this.githubRepoForHost(host), this.auditFocus);
       this.auditData.set(host, status);
+      if (typeof status?.geminiConfigured === "boolean") {
+        this.geminiConfigured = status.geminiConfigured;
+      }
       if (status?.radiografia?.ready && !this.radiografiaData.has(host)) {
         try {
           const cached = await SeoAuditModule.radiografiaCached(host);
@@ -3808,6 +3459,9 @@ class AppController {
       this.auditData.set(host, { error: err.message, host });
     }
     if (this.module === "seo" && host === this.seoHost) {
+      this.renderGaPanel();
+      this.renderAutoHealth();
+      this.renderSeoPages(SeoStore.get(host));
       this.renderCursorAudit();
       this.renderRadiografia();
       this.paintSourceBar();
@@ -4356,7 +4010,21 @@ class AppController {
     this.syncPromptBox();
   }
 
+  syncAuditFocusButtons() {
+    if (!this.dom.auditFocusToggle) return;
+    const status = this.seoHost ? this.auditData.get(this.seoHost) : null;
+    const modes = status?.availableModes || {};
+    this.dom.auditFocusToggle.querySelectorAll("[data-audit-focus]").forEach((btn) => {
+      const mode = btn.dataset.auditFocus;
+      const active = mode === this.auditFocus;
+      btn.classList.toggle("is-active", active);
+      btn.classList.toggle("has-cache", Boolean(modes[mode]));
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+    });
+  }
+
   renderCursorAudit() {
+    this.syncAuditFocusButtons();
     const host = this.seoHost;
     const seo = host ? SeoStore.get(host) : null;
     const panel = this.dom.cursorAuditPanel;
@@ -4579,6 +4247,10 @@ class AppController {
     const appliedPending = (status?.applied || audit.applied || []).filter((x) => x.status === "applied").length
       + (insights.cambios || []).filter((c) => c.status === "applied").length;
     const appliedCount = Math.max(appliedFromStore, appliedFromCambios);
+    const totalCambios = this.sprintRows(insights).length;
+    if (this.dom.sprintFoldSummary) {
+      this.dom.sprintFoldSummary.textContent = `Checklist de tareas (${appliedCount} de ${totalCambios} aplicadas) — clic para desplegar`;
+    }
     if (this.dom.btnAuditVerify) {
       this.dom.btnAuditVerify.hidden = !audit.ready;
       this.dom.btnAuditVerify.disabled = this.auditBusy;
@@ -4947,7 +4619,7 @@ class AppController {
       this.auditData.set(host, current);
 
       const data = await SeoAuditModule.verifyApplied(host);
-      const status = await SeoAuditModule.status(host, this.githubRepoForHost(host));
+      const status = await SeoAuditModule.status(host, this.githubRepoForHost(host), this.auditFocus);
       status.applied = data.items || status.applied;
       if (status.audit?.insights?.cambios) {
         status.audit.insights.cambios = status.audit.insights.cambios.map((c) => {
@@ -5022,7 +4694,7 @@ class AppController {
       do {
         const batch = await SeoAuditModule.domBatch(host, first && restart);
         first = false;
-        const status = await SeoAuditModule.status(host, repo);
+        const status = await SeoAuditModule.status(host, repo, this.auditFocus);
         this.auditData.set(host, status);
         this.renderCursorAudit();
         if (!batch.partial && batch.complete) break;
@@ -5039,7 +4711,7 @@ class AppController {
     } catch (err) {
       this.showToast(err.message || "No se pudo continuar el lote", 4200);
       try {
-        this.auditData.set(host, await SeoAuditModule.status(host, this.githubRepoForHost(host)));
+        this.auditData.set(host, await SeoAuditModule.status(host, this.githubRepoForHost(host), this.auditFocus));
       } catch {
         /* ignore */
       }
@@ -5078,8 +4750,8 @@ class AppController {
         }
       }
       const fresh = Boolean(prev?.audit?.ready);
-      const data = await SeoAuditModule.cursorAudit(host, fresh);
-      const status = await SeoAuditModule.status(host, repo);
+      const data = await SeoAuditModule.cursorAudit(host, fresh, this.auditFocus);
+      const status = await SeoAuditModule.status(host, repo, this.auditFocus);
       if (data.insights) {
         status.audit = {
           ready: true,
@@ -5412,10 +5084,11 @@ class AppController {
       fetch(`./api/report.php?action=status&_=${Date.now()}`, { headers: { Accept: "application/json" }, cache: "no-store" })
         .then((res) => res.json())
         .then((data) => {
-          this.toolFlags = { pdf: Boolean(data?.pdf) };
+          this.toolFlags = { pdf: Boolean(data?.pdf), gemini: Boolean(data?.gemini) };
+          if (typeof data?.gemini === "boolean") this.geminiConfigured = data.gemini;
         })
         .catch(() => {
-          this.toolFlags = { pdf: false };
+          this.toolFlags = { pdf: false, gemini: this.geminiConfigured === true };
         })
         .finally(() => {
           this.toolFlagsLoading = false;
@@ -5429,8 +5102,9 @@ class AppController {
     bar.querySelectorAll("[data-source]").forEach((chip) => {
       const flag = flags[chip.dataset.source];
       if (!flag) return;
-      chip.classList.toggle("is-on", flag.on);
-      chip.classList.toggle("is-off", !flag.on);
+      chip.classList.toggle("is-on", Boolean(flag.on));
+      chip.classList.toggle("is-warn", flag.tone === "warn" || flag.tone === "pending");
+      chip.classList.toggle("is-off", !flag.on && flag.tone !== "warn" && flag.tone !== "pending");
       const state = chip.querySelector(".source-chip__state");
       if (state) state.textContent = flag.state;
     });
@@ -5449,16 +5123,28 @@ class AppController {
     const mapsOn = Boolean(gbp?.linked || gbp?.ok || gbp?.placeId || coverage.gbp);
     const psiOn = Boolean(coverage.psi) || (psiState && psiState !== "missing");
     const serpOn = Array.isArray(serp) && serp.length > 0;
+    const serpConfigured = status?.serpConfigured;
+    const serpError = status?.serpError || "";
+    const serpFlag = serpOn
+      ? { on: true, state: "Conectado", tone: "on" }
+      : serpError
+        ? { on: false, state: "Error", tone: "warn" }
+        : serpConfigured === false
+          ? { on: false, state: "Sin clave", tone: "off" }
+          : serpConfigured === true
+            ? { on: false, state: "Listo · Sincronizar", tone: "pending" }
+            : { on: false, state: "Pendiente", tone: "pending" };
+    const geminiOn = status?.geminiConfigured ?? (this.toolFlags?.gemini ?? this.geminiConfigured !== false);
     return {
-      gsc: { on: true, state: "Conectado" },
-      ga4: { on: gaOn, state: gaOn ? "Conectado" : "Sin datos" },
-      maps: { on: mapsOn, state: mapsOn ? "Conectado" : "Sin datos" },
-      serp: { on: serpOn, state: serpOn ? "Conectado" : "Pendiente" },
-      psi: { on: psiOn, state: psiOn ? "Conectado" : "Sin datos" },
-      gemini: { on: this.geminiConfigured !== false, state: this.geminiConfigured === false ? "Sin datos" : "Conectado" },
+      gsc: { on: true, state: "Conectado", tone: "on" },
+      ga4: { on: gaOn, state: gaOn ? "Conectado" : "Sin datos", tone: gaOn ? "on" : "off" },
+      maps: { on: mapsOn, state: mapsOn ? "Conectado" : "Sin datos", tone: mapsOn ? "on" : "off" },
+      serp: serpFlag,
+      psi: { on: psiOn, state: psiOn ? "Conectado" : "Sin datos", tone: psiOn ? "on" : "off" },
+      gemini: { on: Boolean(geminiOn), state: geminiOn ? "Conectado" : "Sin clave", tone: geminiOn ? "on" : "off" },
       pdf: this.toolFlags
-        ? { on: Boolean(this.toolFlags.pdf), state: this.toolFlags.pdf ? "Conectado" : "Sin datos" }
-        : { on: false, state: "Pendiente" },
+        ? { on: Boolean(this.toolFlags.pdf), state: this.toolFlags.pdf ? "Conectado" : "Sin datos", tone: this.toolFlags.pdf ? "on" : "off" }
+        : { on: false, state: "Pendiente", tone: "pending" },
     };
   }
 
@@ -5724,9 +5410,33 @@ class AppController {
   }
 
   #inspectSerp(body, host) {
-    const packs = this.auditData.get(host)?.board?.serp || [];
+    const status = this.auditData.get(host);
+    const packs = status?.board?.serp || [];
     if (!packs.length) {
-      this.#inspectNote(body, "Pendiente. La caché SERP se poblará automáticamente al actualizar el plan o generar un informe: Search Console elige la keyword principal y DataForSEO registra la competencia.");
+      if (status?.serpConfigured === false) {
+        this.#inspectNote(
+          body,
+          "Falta configurar DataForSEO en el servidor: copia ers/data/dataforseo.example.json a ers/data/dataforseo.json con DATAFORSEO_LOGIN y DATAFORSEO_PASSWORD."
+        );
+        return;
+      }
+      if (status?.serpError) {
+        this.#inspectNote(body, `Último error de DataForSEO: ${status.serpError}`);
+      } else {
+        this.#inspectNote(
+          body,
+          "Credenciales listas. Al sincronizar el sitio o actualizar el plan, Search Console elige la keyword principal y DataForSEO mide Top 3, AI Overview y People Also Ask."
+        );
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn--neon btn--sm";
+      btn.textContent = "Sincronizar ahora";
+      btn.addEventListener("click", () => {
+        this.closeApiInspector({ restoreFocus: false });
+        this.loadSeoHost(host, true);
+      });
+      body.appendChild(btn);
       return;
     }
     const pack = packs.find((row) => row?.position) || packs[0];
@@ -5802,7 +5512,6 @@ class AppController {
       btn.textContent = "Vincular ficha";
       btn.addEventListener("click", () => {
         this.closeApiInspector({ restoreFocus: false });
-        this.switchSeoTab("config");
         document.getElementById("gbpPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         this.dom.gbpSearchInput?.focus();
       });
@@ -5943,13 +5652,36 @@ class AppController {
       const n = Number(String(raw).replace(/\./g, ""));
       return `${raw} ${n === 1 ? "clic" : "clics"}`;
     });
-    list.innerHTML = kpis.map((kpi) => (
-      `<button type="button" class="seo-board__card" data-radar-host="${esc(kpi.host)}">`
-      + `<span>${esc(kpi.label)}</span>`
-      + `<strong>${esc(clicksWord(kpi.value))}</strong>`
-      + `<em>${esc(clicksWord(kpi.detail))}</em>`
-      + `</button>`
-    )).join("");
+    const toneOf = (kpi) => {
+      if (kpi.tone) return kpi.tone;
+      if (["clicks", "rise", "impressions", "ctr", "contacts"].includes(kpi.id)) return "positive";
+      if (["drop", "position", "index"].includes(kpi.id)) return "alert";
+      return "opportunity";
+    };
+    const iconOf = (id) => {
+      const paths = {
+        clicks: '<path d="M5 12l5 5L20 7"/>',
+        rise: '<path d="M4 17l6-6 4 4 6-8"/><path d="M15 7h5v5"/>',
+        drop: '<path d="M4 7l6 6 4-4 6 8"/><path d="M15 17h5v-5"/>',
+        impressions: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
+        ctr: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+        position: '<path d="M12 4v16M7 9l5-5 5 5"/>',
+        recover: '<path d="M12 3l1.8 4.8L19 9.5l-4 3.4 1.2 5.1-4.2-2.7-4.2 2.7 1.2-5.1-4-3.4 5.2-1.7z"/>',
+        index: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4M12 16h.01"/>',
+        page: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+        maps: '<path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z"/><circle cx="12" cy="11" r="2"/>',
+        contacts: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7A2 2 0 0 1 22 16.9z"/>',
+      };
+      return `<svg class="seo-board__ico" viewBox="0 0 24 24" aria-hidden="true">${paths[id] || paths.page}</svg>`;
+    };
+    list.innerHTML = kpis.map((kpi) => {
+      const tone = toneOf(kpi);
+      return `<button type="button" class="seo-board__card is-tone-${esc(tone)}" data-tone="${esc(tone)}" data-radar-host="${esc(kpi.host)}">`
+        + `<div class="seo-board__top">${iconOf(kpi.id)}<span>${esc(kpi.label)}</span></div>`
+        + `<strong>${esc(clicksWord(kpi.value))}</strong>`
+        + `<em>${esc(clicksWord(kpi.detail))}</em>`
+        + `</button>`;
+    }).join("");
   }
 
   renderSeo() {
@@ -5969,6 +5701,7 @@ class AppController {
     this.dom.seoKpis.hidden = !hasMetrics;
     this.dom.seoInventory.hidden = !data?.inventory?.total;
     this.dom.seoPagesDrawer.hidden = !data?.pages?.length;
+    if (this.dom.reportMenu) this.dom.reportMenu.hidden = !hasMetrics;
     this.dom.btnClientReport.hidden = !hasMetrics;
     if (this.dom.btnStudioReport) this.dom.btnStudioReport.hidden = !hasMetrics;
     if (this.dom.btnReportPdf) this.dom.btnReportPdf.hidden = !hasMetrics;
@@ -5996,10 +5729,13 @@ class AppController {
       this.dom.seoSignalsEmpty.hidden = true;
       if (this.dom.pageBoard) this.dom.pageBoard.hidden = true;
       if (this.dom.seoSticky) this.dom.seoSticky.hidden = true;
+      if (this.dom.reportMenu) this.dom.reportMenu.hidden = true;
       this.dom.btnClientReport.hidden = true;
       if (this.dom.btnStudioReport) this.dom.btnStudioReport.hidden = true;
       if (this.dom.btnReportPdf) this.dom.btnReportPdf.hidden = true;
       document.getElementById("sourceBar")?.setAttribute("hidden", "");
+      if (this.dom.connectionsGrid) this.dom.connectionsGrid.hidden = true;
+      if (this.dom.autoHealthBar) this.dom.autoHealthBar.hidden = true;
       this.dom.growthPanel.hidden = true;
       this.dom.cursorAuditPanel.hidden = true;
       if (this.dom.gbpPanel) this.dom.gbpPanel.hidden = true;
@@ -6019,7 +5755,7 @@ class AppController {
       this.#seoCritical(null);
     } else if (data.partial) {
       this.#seoNotice(
-        "Análisis abreviado por tiempo: faltan keywords y estado de indexación en algunas páginas. Pulsa Actualizar para completarlo.",
+        "Análisis abreviado por tiempo: faltan keywords y estado de indexación en algunas páginas. Pulsa Sincronizar sitio para completarlo.",
         "warn"
       );
       this.#seoCritical({ notIndexed, criticalSignals, partial: true });
@@ -6030,7 +5766,10 @@ class AppController {
 
     if (hasMetrics) this.renderSeoMetrics(data);
     this.renderSeoInventory(data);
+    if (this.dom.connectionsGrid) this.dom.connectionsGrid.hidden = !this.seoHost;
+    this.renderGaPanel();
     this.renderGbpPanel();
+    this.renderAutoHealth();
     this.renderSeoSignals(data);
     this.renderSeoPages(data);
     this.renderKeywords();
@@ -6063,24 +5802,172 @@ class AppController {
     const client = this.clientForHost(host);
     if (this.dom.seoStickyName) this.dom.seoStickyName.textContent = client?.name || host;
     if (this.dom.seoStickyHost) this.dom.seoStickyHost.textContent = host;
-    this.renderGaChip();
   }
 
-  renderGaChip() {
-    const chip = this.dom.seoGaChip;
-    if (!chip || !this.seoHost) return;
-    const data = SeoStore.get(this.seoHost);
-    const manual = String(this.dom.gscGa4Property?.value || data?.ga4Property || "").trim();
-    const match = (this.gaCatalog?.properties || []).filter((property) => property.host === this.seoHost);
-    if (manual || match.length === 1) {
-      chip.textContent = "Analytics conectado";
-      chip.className = "seo-ga is-on";
-    } else if (match.length > 1) {
-      chip.textContent = "Elegir Analytics";
-      chip.className = "seo-ga is-warn";
-    } else {
-      chip.textContent = "Conectar Analytics";
-      chip.className = "seo-ga";
+  renderGaPanel() {
+    const panel = this.dom.gaPanel;
+    if (!panel) return;
+    const host = this.seoHost;
+    if (!host) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const data = SeoStore.get(host);
+    const status = this.auditData.get(host);
+    const gaBoard = status?.board?.ga || {};
+    const props = this.gaCatalog?.properties || [];
+    const savedId = String(this.dom.gscGa4Property?.value || data?.ga4Property || gaBoard.property || "").trim();
+    const matched = props.filter((p) => p.host === host);
+    const activeProp = props.find((p) => p.id === savedId) || (matched.length === 1 ? matched[0] : null);
+    const connected = Boolean(gaBoard.ok || status?.coverage?.ga4);
+
+    if (this.dom.gaBadge) {
+      this.dom.gaBadge.textContent = connected
+        ? "Conectado"
+        : (savedId || matched.length === 1) ? "Listo · Sincronizar" : "Sin conectar";
+      this.dom.gaBadge.className = `seo-badge ${connected ? "is-ok" : (savedId || matched.length === 1) ? "is-warn" : ""}`;
+    }
+    if (this.dom.gaMeta) {
+      this.dom.gaMeta.textContent = activeProp
+        ? `${activeProp.name || "Propiedad"} (${activeProp.id})`
+        : savedId
+          ? `Propiedad ${savedId}`
+          : matched.length > 1
+            ? "Múltiples propiedades coinciden · elige una"
+            : "Sesiones y contactos del sitio";
+    }
+    const body = this.dom.gaBody;
+    if (body) {
+      body.replaceChildren();
+      if (connected) {
+        const bd = gaBoard.contactBreakdown || {};
+        const contacts = Math.max(Number(gaBoard.contacts || 0), Number(gaBoard.keyEvents || 0));
+        const parts = [];
+        if (bd.whatsapp) parts.push(`${bd.whatsapp} WhatsApp`);
+        if (bd.llamada) parts.push(`${bd.llamada} llamadas`);
+        if (bd.formulario) parts.push(`${bd.formulario} form.`);
+        if (bd.email) parts.push(`${bd.email} email`);
+        const grid = document.createElement("div");
+        grid.className = "ga-facts";
+        [
+          ["Sesiones 28d", GscModule.fmt(gaBoard.sessions || 0)],
+          ["Orgánicas", GscModule.fmt(gaBoard.organicSessions || 0)],
+          ["Contactos / Leads", GscModule.fmt(contacts)],
+          ["Desglose", parts.length ? parts.join(" · ") : (gaBoard.hasKeyEvents ? "Eventos clave activos" : "Sin eventos de contacto")],
+        ].forEach(([label, val]) => {
+          const item = document.createElement("div");
+          item.className = "ga-fact";
+          const s = document.createElement("span");
+          s.textContent = label;
+          const st = document.createElement("strong");
+          st.textContent = val;
+          item.append(s, st);
+          grid.appendChild(item);
+        });
+        body.appendChild(grid);
+      } else {
+        const p = document.createElement("p");
+        p.className = "kw__meta";
+        p.textContent = savedId || matched.length === 1
+          ? "Propiedad detectada. Pulsa Sincronizar sitio para traer sesiones y contactos reales."
+          : "Vincula la propiedad GA4 abajo para cruzar visitas contra WhatsApp, llamadas y formularios.";
+        body.appendChild(p);
+      }
+    }
+    const select = this.dom.gaQuickSelect;
+    if (select) {
+      select.replaceChildren();
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "";
+      autoOpt.textContent = matched.length === 1
+        ? `Auto (${matched[0].id} · ${matched[0].name})`
+        : "Autodetectar por dominio";
+      select.appendChild(autoOpt);
+      props.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = [p.name || p.id, p.host || "", `ID ${p.id}`].filter(Boolean).join(" · ");
+        select.appendChild(opt);
+      });
+      if (savedId && !props.some((p) => p.id === savedId)) {
+        const custom = document.createElement("option");
+        custom.value = savedId;
+        custom.textContent = `ID ${savedId}`;
+        select.appendChild(custom);
+      }
+      select.value = savedId;
+    }
+    if (this.dom.gaQuickHint) {
+      const email = this.gaCatalog?.email || this.seoConnection?.serviceEmail || "";
+      if (this.gaCatalog?.error) {
+        this.dom.gaQuickHint.textContent = this.gaCatalog.error;
+      } else if (!props.length && email) {
+        this.dom.gaQuickHint.textContent = `Agrega ${email} como Lector en GA4 para listar propiedades.`;
+      } else if (!connected && email && matched.length === 0) {
+        this.dom.gaQuickHint.textContent = `Si no ves la propiedad, invita a ${email} como Lector en Google Analytics.`;
+      } else {
+        this.dom.gaQuickHint.textContent = "";
+      }
+    }
+  }
+
+  async saveQuickGa4() {
+    const host = this.seoHost;
+    if (!host || !this.dom.gaQuickSelect) return;
+    const val = this.dom.gaQuickSelect.value.trim();
+    if (this.dom.gscGa4Property) this.dom.gscGa4Property.value = val;
+    if (this.dom.btnGaQuickSave) this.dom.btnGaQuickSave.disabled = true;
+    try {
+      await GscModule.saveConfig({
+        host,
+        sitemapUrl: this.dom.gscSitemapUrl?.value.trim() || "",
+        pages: GscModule.parsePages(this.dom.gscPages?.value || ""),
+        ga4Property: val,
+        locationCode: Number(this.dom.gscLocationCode?.value || 0),
+      });
+      this.showToast("Propiedad GA4 guardada · sincronizando…");
+      await this.loadSeoHost(host, true);
+    } catch (err) {
+      this.showToast(err.message || "No se pudo guardar GA4", 4200);
+    } finally {
+      if (this.dom.btnGaQuickSave) this.dom.btnGaQuickSave.disabled = false;
+    }
+  }
+
+  renderAutoHealth() {
+    const bar = this.dom.autoHealthBar;
+    if (!bar) return;
+    const host = this.seoHost;
+    if (!host) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const data = SeoStore.get(host);
+    const status = this.auditData.get(host);
+    const diag = data?.diagnostics || {};
+    const smUrl = status?.sitemap?.url || diag.sitemapUrl || "";
+    const smCount = Number(status?.sitemap?.count || diag.fromSitemap || 0);
+    const smOk = Boolean(smUrl && smCount > 0);
+    if (this.dom.sitemapHealthBadge) {
+      this.dom.sitemapHealthBadge.className = `auto-health__badge ${smOk ? "is-ok" : "is-bad"}`;
+      this.dom.sitemapHealthBadge.textContent = smOk ? "Sitemap activo" : "Sin Sitemap (Crítico)";
+    }
+    if (this.dom.sitemapHealthText) {
+      this.dom.sitemapHealthText.textContent = smOk
+        ? `${smCount} URLs descubiertas automáticamente`
+        : "Es obligatorio para buen SEO e indexación. Configúralo o pídelo en el Prompt.";
+    }
+    const loc = status?.serpLocation || {};
+    const effLabel = loc.effectiveLabel || "Chile";
+    const locSource = Number(loc.configuredCode || 0) > 0
+      ? "manual"
+      : Number(loc.autoCode || 0) > 0
+        ? "auto desde Google Maps"
+        : "país por defecto";
+    if (this.dom.serpLocationText) {
+      this.dom.serpLocationText.textContent = `Simulando búsquedas en: ${effLabel} (${locSource})`;
     }
   }
 
@@ -7061,12 +6948,17 @@ class AppController {
       });
       list.hidden = false;
     };
-    if (!client?.id) {
+    if (!client?.id && !this.seoHost) {
       paint([]);
       return;
     }
     try {
-      const qs = new URLSearchParams({ action: "locations", proyecto_id: client.id, q: query });
+      const qs = new URLSearchParams({
+        action: "locations",
+        proyecto_id: client?.id || "",
+        host: this.seoHost || "",
+        q: query,
+      });
       const data = await this.motorRequest(`./api/compile_growth_plan.php?${qs}`, {
         headers: { Accept: "application/json" },
       });
@@ -7203,33 +7095,133 @@ class AppController {
     const checked = Number(data?.inventory?.checked || data?.inventory?.total || pages.length || 0);
     this.dom.seoPagesCount.textContent = checked ? `${indexed} de ${checked} indexadas` : `${pages.length} URLs`;
     this.dom.seoPagesDrawer.hidden = false;
-    this.setSeoTableHead(["URL", "Clics", "Imp.", "CTR", "Pos.", "Sesiones", "Contactos", "PSI móvil"]);
+    this.setSeoTableHead(["Página", "Índice", "Clics", "Imp.", "CTR", "Pos.", "Visitas / Contactos", "PSI móvil"]);
     this.dom.seoTableBody.innerHTML = "";
+    const gscByPath = new Map();
+    (data?.pages || []).forEach((gp) => {
+      const p = GscModule.pagePath(gp.url || "/");
+      if (!gscByPath.has(p)) gscByPath.set(p, gp);
+    });
     const fragment = document.createDocumentFragment();
     pages.forEach((row) => {
+      const path = row.path || "/";
+      const gscRow = gscByPath.get(path) || null;
       const tr = document.createElement("tr");
+      const leak = Number(row.sessions || 0) >= 8 && Number(row.contacts || 0) === 0;
+      if (row.error || gscRow?.error) tr.classList.add("is-blocked");
+      if (leak) tr.classList.add("is-leak");
+
       const name = document.createElement("td");
       const link = document.createElement("a");
       link.href = row.url || row.path || "#";
       link.target = "_blank";
       link.rel = "noopener";
       link.className = "seo-page-link";
-      link.textContent = row.path || "/";
+      link.textContent = path;
       name.appendChild(link);
-      const cell = (text) => {
+      if (gscRow?.thermometer?.label) {
+        const tag = document.createElement("span");
+        tag.className = `seo-tag is-${gscRow.thermometer.tone || "neutral"}`;
+        tag.textContent = gscRow.thermometer.label;
+        name.appendChild(tag);
+      }
+      if (leak) {
+        const lTag = document.createElement("span");
+        lTag.className = "seo-tag is-warn";
+        lTag.textContent = "Fuga CRO";
+        lTag.title = "Recibe visitas pero no registra contactos en GA4";
+        name.appendChild(lTag);
+      }
+      const queries = Array.isArray(gscRow?.queries) && gscRow.queries.length
+        ? gscRow.queries
+        : (Array.isArray(row.topQueries) ? row.topQueries.map((q) => ({ query: q.q || q.query || q, clicks: q.clicks || 0 })) : []);
+      if (queries.length) {
+        const qBox = document.createElement("div");
+        qBox.className = "seo-query-list";
+        queries.slice(0, 2).forEach((item) => {
+          const qText = typeof item === "string" ? item : (item.query || item.q || "");
+          if (!qText) return;
+          const chip = document.createElement("span");
+          chip.className = "seo-query";
+          chip.textContent = item.clicks ? `${qText} · ${GscModule.fmt(item.clicks)}c` : qText;
+          qBox.appendChild(chip);
+        });
+        if (qBox.childNodes.length) name.appendChild(qBox);
+      }
+
+      const idxTd = document.createElement("td");
+      idxTd.className = "seo-index-cell";
+      const idxLabel = gscRow?.indexStatus?.label || row.indexLabel || "";
+      const idxTone = gscRow?.indexStatus?.tone || row.indexTone || "neutral";
+      const idxReason = gscRow?.indexStatus?.reason || gscRow?.indexStatus?.coverage || row.indexReason || "";
+      if (row.error || gscRow?.error) {
+        idxTd.textContent = "—";
+      } else if (idxLabel) {
+        const badge = document.createElement("span");
+        badge.className = `seo-index is-${idxTone}`;
+        badge.textContent = idxLabel;
+        idxTd.appendChild(badge);
+        if (idxReason && idxTone !== "indexed") {
+          const tip = document.createElement("small");
+          tip.className = "seo-index-reason";
+          tip.textContent = idxReason;
+          idxTd.appendChild(tip);
+        }
+        if (gscRow && GscModule.pageCanResubmit(gscRow)) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "chip-btn chip-btn--index";
+          btn.dataset.indexUrl = gscRow.url || row.url;
+          btn.disabled = this.indexing;
+          btn.textContent = this.indexing ? "…" : "Reenviar";
+          idxTd.appendChild(btn);
+        }
+      } else {
+        const pending = document.createElement("small");
+        pending.className = "seo-index-reason";
+        pending.textContent = "Sin inspección";
+        idxTd.appendChild(pending);
+      }
+
+      const cell = (text, deltaValue = null, opts = null) => {
         const td = document.createElement("td");
         td.textContent = text;
+        if (deltaValue != null && opts) {
+          const d = GscModule.delta(deltaValue, opts);
+          if (d.text !== "sin cambio") {
+            const span = document.createElement("span");
+            span.className = `seo-delta ${d.cls}`;
+            span.textContent = d.text;
+            td.appendChild(span);
+          }
+        }
         return td;
       };
+
+      const gaTd = document.createElement("td");
+      gaTd.textContent = `${GscModule.fmt(row.sessions)} ses. · ${GscModule.fmt(row.contacts)} cont.`;
+      if (leak) gaTd.className = "is-leak-cell";
+
+      const psiTd = document.createElement("td");
+      if (row.psiScore == null || row.psiScore === "") {
+        psiTd.textContent = "—";
+      } else {
+        const sc = Math.round(Number(row.psiScore));
+        const badge = document.createElement("span");
+        badge.className = `seo-index is-${sc >= 90 ? "indexed" : sc >= 50 ? "neutral" : "issue"}`;
+        badge.textContent = String(sc);
+        psiTd.appendChild(badge);
+      }
+
       tr.append(
         name,
-        cell(GscModule.fmt(row.clicks)),
-        cell(GscModule.fmt(row.impressions)),
-        cell(GscModule.pct(row.ctr)),
-        cell(row.position ? GscModule.pos(row.position) : "—"),
-        cell(GscModule.fmt(row.sessions)),
-        cell(GscModule.fmt(row.contacts)),
-        cell(row.psiScore == null || row.psiScore === "" ? "—" : String(row.psiScore))
+        idxTd,
+        cell(GscModule.fmt(row.clicks), gscRow?.delta?.clicks ?? row.deltaClicks, {}),
+        cell(GscModule.fmt(row.impressions), gscRow?.delta?.impressions, {}),
+        cell(GscModule.pct(row.ctr), gscRow?.delta?.ctr, { percent: true }),
+        cell(row.position ? GscModule.pos(row.position) : "—", gscRow?.delta?.position, { position: true }),
+        gaTd,
+        psiTd
       );
       fragment.appendChild(tr);
     });
@@ -7390,7 +7382,7 @@ class AppController {
     } else {
       this.dom.ga4Hint.textContent = "Pegá el ID numérico de GA4 (Admin → Detalles de la propiedad).";
     }
-    this.renderGaChip();
+    this.renderGaPanel();
   }
 
   renderGrowth() {
@@ -8087,8 +8079,6 @@ class AppController {
     }
     this.profileClientId = id;
     this.notebookClientId = id;
-    this.chatFocusClientId = id;
-    this.updateChatContextLabel();
     this.renderClientProfile();
     this.openDrawer(this.dom.clientDrawer, this.dom.clientDrawerBackdrop);
     this.dom.btnClientDrawerClose?.focus();
@@ -8242,8 +8232,6 @@ class AppController {
     const client = this.clients.find((c) => c.id === id);
     if (!client) return;
     this.notebookClientId = id;
-    this.chatFocusClientId = id;
-    this.updateChatContextLabel();
     this.dom.notebookTitle.textContent = client.name;
     const site = (client.siteUrl || "").trim();
     this.dom.notebookSite.hidden = !site;

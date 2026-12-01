@@ -973,7 +973,14 @@ try {
 
     if ($method === 'GET' && $action === 'locations') {
         $projectId = strtolower(trim((string) ($_GET['proyecto_id'] ?? '')));
-        if (ersGrowthClient($projectId) === null) {
+        if (!ersLooksLikeUuid($projectId)) {
+            $hostArg = gscSanitizeHost((string) ($_GET['host'] ?? ''));
+            if ($hostArg !== '') {
+                require_once __DIR__ . '/dossier.php';
+                $projectId = dossierProjectId($hostArg);
+            }
+        }
+        if (!ersLooksLikeUuid($projectId)) {
             ersGrowthFail(404, 'Proyecto no encontrado.');
         }
         $pack = $service->searchLocations($projectId, (string) ($_GET['q'] ?? ''));

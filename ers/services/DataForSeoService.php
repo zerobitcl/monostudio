@@ -94,13 +94,19 @@ final class DataForSeoService
         if ($code <= 0) {
             throw new InvalidArgumentException('Elegí una ciudad o comuna de Chile.');
         }
+        if ($code === 2152) {
+            return [
+                'location_code' => 2152,
+                'location_name' => 'Chile',
+                'location_type' => 'Country',
+                'label' => 'Chile',
+                'chargedUsd' => 0.0,
+            ];
+        }
         $pack = $this->ensureLocations($projectId, true);
         foreach ($pack['list'] as $row) {
             if ((int) $row['location_code'] !== $code) {
                 continue;
-            }
-            if (strcasecmp((string) $row['location_type'], 'Country') === 0) {
-                throw new InvalidArgumentException('Elegí una ciudad o comuna, no el país entero.');
             }
             $label = $this->locationLabel($row, $this->parentMap($pack['list']));
             return [
@@ -112,6 +118,56 @@ final class DataForSeoService
             ];
         }
         throw new InvalidArgumentException('Esa ciudad no está en el listado de Chile.');
+    }
+
+    /**
+     * Detecta la comuna o ciudad chilena desde una dirección de Google Business Profile.
+     *
+     * @return array{location_code: int, location_name: string, location_type: string, label: string}|null
+     */
+    public function detectLocationFromAddress(string $projectId, string $address): ?array
+    {
+        $projectId = $this->assertProject($projectId);
+        $address = trim($address);
+        if ($address === '' || !$this->isConfigured()) {
+            return null;
+        }
+        try {
+            $pack = $this->ensureLocations($projectId, true);
+        } catch (Throwable) {
+            return null;
+        }
+        $list = $pack['list'] ?? [];
+        if ($list === []) {
+            return null;
+        }
+        $segments = array_reverse(array_values(array_filter(array_map('trim', explode(',', $address)))));
+        $ignore = ['chile', 'region metropolitana', 'santiago metropolitan region', 'metropolitana'];
+        foreach ($segments as $seg) {
+            $clean = trim(preg_replace('/^\d+\s+|\s+\d+$/', '', gscAscii($seg)) ?? '');
+            if (strlen($clean) < 3 || in_array($clean, $ignore, true)) {
+                continue;
+            }
+            $matches = $this->filterLocations($list, $clean);
+            if ($matches === []) {
+                continue;
+            }
+            foreach ($matches as $m) {
+                if (gscAscii((string) ($m['location_name'] ?? '')) === $clean) {
+                    return $m;
+                }
+            }
+            if (in_array(strtolower((string) ($matches[0]['location_type'] ?? '')), ['city', 'municipality', 'neighborhood'], true)) {
+                return $matches[0];
+            }
+        }
+        if (str_contains(gscAscii($address), 'santiago')) {
+            $matches = $this->filterLocations($list, 'santiago');
+            if ($matches !== []) {
+                return $matches[0];
+            }
+        }
+        return null;
     }
 
     /**
