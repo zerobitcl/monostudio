@@ -197,7 +197,7 @@ final class DataForSeoService
                 'depth' => 10,
                 'calculate_rectangles' => false,
                 'load_async_ai_overview' => false,
-                'people_also_ask_click_depth' => 0,
+                // Omitir people_also_ask_click_depth: DataForSEO solo acepta 1..4 y rechaza 0 con 40501.
             ]], $projectId, 70);
             $this->assertTop($live['data'], $live['http']);
             $task = $this->firstTask($live['data']);
