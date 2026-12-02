@@ -14,9 +14,87 @@
   const progressBar = document.getElementById("progressBar");
   const progressFill = document.getElementById("progressFill");
   const progressMeta = document.getElementById("progressMeta");
+  const pendingQuotes = document.getElementById("pendingQuotes");
+  const pendingQuotesTitle = document.getElementById("pendingQuotesTitle");
+  const pendingQuotesList = document.getElementById("pendingQuotesList");
+  const pendingQuotesInsert = document.getElementById("pendingQuotesInsert");
+  const pendingQuotesClear = document.getElementById("pendingQuotesClear");
   const memoryKey = "encuesta-tribunal-rut";
+  const quotesKey = "encuesta-tribunal-citas";
   let hydrating = false;
+  let loadedRut = "";
   let timer = null;
+
+  function readPendingQuotes() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(quotesKey) || "[]");
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(function (item) {
+        return item && typeof item.scope === "string" && typeof item.title === "string";
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function clearPendingQuotes() {
+    localStorage.removeItem(quotesKey);
+    if (pendingQuotes) pendingQuotes.hidden = true;
+  }
+
+  function formatQuotesBlock(items) {
+    if (items.length === 1) {
+      const item = items[0];
+      return "[Cita · " + item.scope + "]\n\"" + item.title + "\"\nMi comentario: ";
+    }
+    const lines = items.map(function (item) {
+      return "• " + item.scope + ": \"" + item.title + "\"";
+    });
+    return "[Citas del Informe de Resultados]\n" + lines.join("\n") + "\n\nMi comentario sobre estos puntos: ";
+  }
+
+  function renderPendingQuotes() {
+    if (!pendingQuotes || !pendingQuotesList) return;
+    const items = readPendingQuotes();
+    if (!items.length) {
+      pendingQuotes.hidden = true;
+      return;
+    }
+    pendingQuotesTitle.textContent = items.length === 1
+      ? "1 punto citado del informe listo para agregar"
+      : items.length + " puntos citados del informe listos para agregar";
+    pendingQuotesList.replaceChildren();
+    items.forEach(function (item) {
+      const li = document.createElement("li");
+      const strong = document.createElement("strong");
+      strong.textContent = item.scope + ": ";
+      const span = document.createElement("span");
+      span.textContent = item.title;
+      li.append(strong, span);
+      pendingQuotesList.appendChild(li);
+    });
+    pendingQuotes.hidden = false;
+  }
+
+  function appendQuotesToTextarea(items, fromRecovery) {
+    if (!items || !items.length) return;
+    const block = formatQuotesBlock(items);
+    const current = texto.value.trimEnd();
+    texto.value = current ? current + "\n\n" + block : block;
+    paintCount();
+    clearPendingQuotes();
+    const end = texto.value.length;
+    texto.focus({ preventScroll: true });
+    if (typeof texto.setSelectionRange === "function") {
+      texto.setSelectionRange(end, end);
+    }
+    texto.scrollIntoView({ block: "center", behavior: "smooth" });
+    showState(
+      "info",
+      fromRecovery ? "Texto recuperado + cita agregada" : "Cita agregada al final del cuadro",
+      "Escribe tu aporte debajo de la cita y presiona Guardar."
+    );
+  }
 
   function paintParticipation(part) {
     if (!progress || !part || typeof part.responded !== "number") return;
@@ -113,19 +191,35 @@
     const rut = validRut(rutInput.value);
     if (!rut) return;
     rutInput.value = rut;
+    const unsavedBeforeLoad = !loadedRut ? texto.value.trim() : "";
     try {
       const data = await post("load");
       localStorage.setItem(memoryKey, rut);
+      loadedRut = rut;
+      const pending = readPendingQuotes();
       if (!data.found) {
-        showState("info", "Sesión nueva", "Guarda cuando quieras y sigue después con este mismo RUT.");
+        if (pending.length) {
+          appendQuotesToTextarea(pending, false);
+        } else {
+          showState("info", "Sesión nueva", "Guarda cuando quieras y sigue después con este mismo RUT.");
+        }
         return;
       }
       hydrating = true;
       nombreInput.value = data.nombre || "";
-      texto.value = data.texto || "";
+      const serverText = (data.texto || "").trimEnd();
+      if (unsavedBeforeLoad && unsavedBeforeLoad !== serverText) {
+        texto.value = serverText ? serverText + "\n\n" + unsavedBeforeLoad : unsavedBeforeLoad;
+      } else {
+        texto.value = serverText;
+      }
       paintCount();
       hydrating = false;
-      showState("info", "Texto recuperado", "Puedes agregar, quitar y volver a guardar.");
+      if (pending.length) {
+        appendQuotesToTextarea(pending, true);
+      } else {
+        showState("info", "Texto recuperado", "Puedes agregar, quitar y volver a guardar.");
+      }
       showNote("");
     } catch (err) {
       showNote(err.message || "No se pudo abrir la sesión.");
@@ -190,11 +284,26 @@
     persist("save");
   });
 
+  if (pendingQuotesInsert) {
+    pendingQuotesInsert.addEventListener("click", function () {
+      const items = readPendingQuotes();
+      if (items.length) appendQuotesToTextarea(items, false);
+    });
+  }
+  if (pendingQuotesClear) {
+    pendingQuotesClear.addEventListener("click", clearPendingQuotes);
+  }
+
   paintCount();
   loadParticipation();
   const remembered = localStorage.getItem(memoryKey) || "";
   if (remembered) {
     rutInput.value = remembered;
     loadSession();
+  } else {
+    renderPendingQuotes();
+    if (window.location.hash === "#citar" && readPendingQuotes().length) {
+      rutInput.focus();
+    }
   }
 })();

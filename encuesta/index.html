@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Encuesta de funcionamiento del tribunal</title>
-  <link rel="stylesheet" href="encuesta.css?v=20261201a">
+  <link rel="stylesheet" href="encuesta.css?v=20261201b">
 </head>
 <body>
   <header class="mast">
@@ -16,6 +16,15 @@
     <p class="kicker">Funcionamiento del tribunal</p>
     <h1>Registra aquí tus inquietudes, necesidades y sugerencias para tu cargo, para un mejor funcionamiento del tribunal y para un mejor servicio a usuarios</h1>
     <p class="lead">Tu RUT abre lo que ya guardaste. Puedes seguir después, agregar o quitar, y volver a guardar.</p>
+
+    <nav class="report-callout" aria-label="Informe de resultados">
+      <div class="report-callout__copy">
+        <span class="report-callout__eyebrow">Corte preliminar · 7 registros (64 %)</span>
+        <strong class="report-callout__title">Informe de resultados del equipo</strong>
+        <p class="report-callout__desc">Revisa los temas levantados y cita cualquier punto para complementar lo que ya escribiste.</p>
+      </div>
+      <a class="report-callout__btn" href="resultados.html">Ver resultados →</a>
+    </nav>
 
     <section class="progress" id="progress" aria-live="polite" hidden>
       <div class="progress__head">
@@ -38,6 +47,18 @@
         <span>Nombre</span>
         <input id="nombre" name="nombre" type="text" required minlength="2" maxlength="120" autocomplete="name" placeholder="Nombre y apellido">
       </label>
+
+      <section class="pending-quotes" id="pendingQuotes" hidden aria-live="polite">
+        <div class="pending-quotes__head">
+          <strong class="pending-quotes__title" id="pendingQuotesTitle">Puntos citados del informe</strong>
+          <button class="pending-quotes__clear" id="pendingQuotesClear" type="button">Quitar</button>
+        </div>
+        <ul class="pending-quotes__list" id="pendingQuotesList"></ul>
+        <p class="pending-quotes__hint" id="pendingQuotesHint">Ingresa tu RUT arriba para cargar tu texto anterior y agregar estas citas automáticamente.</p>
+        <div class="pending-quotes__actions">
+          <button class="pending-quotes__insert" id="pendingQuotesInsert" type="button">Insertar en el cuadro ahora</button>
+        </div>
+      </section>
 
       <label class="field">
         <span>Inquietudes, problemáticas y sugerencias</span>
@@ -64,6 +85,6 @@
       <p class="note" id="note" hidden></p>
     </form>
   </main>
-  <script src="encuesta.js?v=20261201a" defer></script>
+  <script src="encuesta.js?v=20261201b" defer></script>
 </body>
 </html>
