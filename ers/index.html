@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261201b" />
-  <link rel="stylesheet" href="shell.css?v=20261201b" />
+  <link rel="stylesheet" href="styles.css?v=20261204a" />
+  <link rel="stylesheet" href="shell.css?v=20261204a" />
 </head>
 <body>
 
@@ -47,6 +47,10 @@
         <button class="module-nav__btn" id="btnModuleClients" type="button">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-1.2a3.2 3.2 0 0 0-3.2-3.2H7.2A3.2 3.2 0 0 0 4 18.8V20"/><circle cx="10" cy="8" r="3"/><path d="M20 20v-1.2a3.2 3.2 0 0 0-2.4-3.1M16 5.1a3 3 0 0 1 0 5.8"/></svg>
           Clientes
+        </button>
+        <button class="module-nav__btn" id="btnModuleRankRent" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/><path d="M4 20h16"/></svg>
+          Rank &amp; Rent
         </button>
         <a class="module-nav__btn" href="encuesta.html">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16H7z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
@@ -165,6 +169,72 @@
           <p>Sin solicitudes activas.</p>
         </div>
       </aside>
+    </main>
+
+    <!-- ============ RANK & RENT ============ -->
+    <main class="panel" id="panelRankRent" hidden>
+      <div class="panel-head">
+        <div class="rr-head-title">
+          <h2>Rank &amp; Rent</h2>
+          <span class="panel-head__count" id="rrCount">0 activos</span>
+        </div>
+        <div class="rr-head-actions">
+          <label class="rr-sort">
+            <span class="visually-hidden">Ordenar por</span>
+            <select id="rrSort" aria-label="Ordenar activos">
+              <option value="focus">Prioridad y foco</option>
+              <option value="review">Revisión 45d</option>
+              <option value="mrr">Mayor MRR</option>
+            </select>
+          </label>
+          <button class="btn btn--neon" id="btnRrNew" type="button">+ Web / Proyecto</button>
+        </div>
+      </div>
+
+      <section class="rr-kpis" id="rrKpis" aria-label="Resumen Rank & Rent">
+        <button type="button" class="rr-kpi" data-rr-kpi="rented">
+          <span class="rr-kpi__label">MRR Activos</span>
+          <strong class="rr-kpi__value" id="rrKpiMrr">$0</strong>
+          <em class="rr-kpi__meta" id="rrKpiMrrMeta">0 arrendadas</em>
+        </button>
+        <button type="button" class="rr-kpi" data-rr-kpi="ready">
+          <span class="rr-kpi__label">Listas para arrendar</span>
+          <strong class="rr-kpi__value" id="rrKpiReady">0</strong>
+          <em class="rr-kpi__meta" id="rrKpiReadyMeta">Con buen flujo</em>
+        </button>
+        <button type="button" class="rr-kpi" data-rr-kpi="due">
+          <span class="rr-kpi__label">Revisión 45d</span>
+          <strong class="rr-kpi__value" id="rrKpiDue">0</strong>
+          <em class="rr-kpi__meta" id="rrKpiDueMeta">Al día</em>
+        </button>
+        <button type="button" class="rr-kpi" data-rr-kpi="upcoming">
+          <span class="rr-kpi__label">Próximos proyectos</span>
+          <strong class="rr-kpi__value" id="rrKpiUpcoming">0</strong>
+          <em class="rr-kpi__meta" id="rrKpiUpcomingMeta">En cola</em>
+        </button>
+      </section>
+
+      <div class="rr-toolbar">
+        <div class="rr-filters" id="rrFilters" role="tablist" aria-label="Filtrar activos">
+          <button type="button" class="rr-filter is-active" data-rr-filter="all" role="tab" aria-selected="true">Todas</button>
+          <button type="button" class="rr-filter" data-rr-filter="attention" role="tab" aria-selected="false">Atención hoy</button>
+          <button type="button" class="rr-filter" data-rr-filter="rented" role="tab" aria-selected="false">Arrendadas</button>
+          <button type="button" class="rr-filter" data-rr-filter="trial" role="tab" aria-selected="false">En prueba</button>
+          <button type="button" class="rr-filter" data-rr-filter="available" role="tab" aria-selected="false">Disponibles</button>
+          <button type="button" class="rr-filter" data-rr-filter="upcoming" role="tab" aria-selected="false">Próximos</button>
+        </div>
+        <label class="client-search rr-search">
+          <span class="visually-hidden">Buscar web o nicho</span>
+          <input type="search" id="rrSearch" placeholder="Buscar dominio, nicho o ciudad…" autocomplete="off" />
+        </label>
+      </div>
+
+      <div class="rr-board" id="rrBoard"></div>
+
+      <div class="empty-state" id="rrEmpty" hidden>
+        <div class="empty-state__icon" aria-hidden="true">◎</div>
+        <p id="rrEmptyText">Sin activos de Rank &amp; Rent todavía. Agrega tu primera web o un próximo proyecto.</p>
+      </div>
     </main>
 
     <!-- ============ SEO ============ -->
@@ -846,7 +916,158 @@
     <div class="api-inspector__body" id="apiInspectorBody"></div>
   </aside>
 
-  <script src="app.js?v=20261201b"></script>
+  <div class="drawer-backdrop" id="rrDrawerBackdrop" hidden></div>
+  <aside class="client-drawer rr-drawer" id="rrDrawer" hidden aria-hidden="true" aria-labelledby="rrDrawerTitle">
+    <header class="client-drawer__head">
+      <div>
+        <p class="client-drawer__kicker" id="rrDrawerCode">Rank &amp; Rent</p>
+        <h2 id="rrDrawerTitle">Nuevo activo</h2>
+        <p class="client-drawer__meta" id="rrDrawerMeta"></p>
+      </div>
+      <div class="client-drawer__actions">
+        <button type="button" class="btn btn--ghost btn--sm" id="btnRrDrawerSeo" hidden>Ver SEO</button>
+        <button type="button" class="modal__close" id="btnRrDrawerClose" aria-label="Cerrar">✕</button>
+      </div>
+    </header>
+
+    <div class="client-drawer__body rr-drawer__body">
+      <div class="rr-drawer-quick" id="rrDrawerQuick" hidden>
+        <button type="button" class="rr-chip" id="btnRrQuickFlow">Flujo</button>
+        <button type="button" class="rr-chip" id="btnRrQuickReview">Revisado hoy (45d)</button>
+        <button type="button" class="rr-chip" id="btnRrQuickGmb">GMB</button>
+        <button type="button" class="rr-chip" id="btnRrQuickPrio">Prioridad</button>
+      </div>
+
+      <section class="client-drawer__section" id="rrTasksSection" hidden>
+        <div class="client-drawer__section-head">
+          <h3>Tareas de la página</h3>
+          <span class="rr-section-count" id="rrTaskCount">0</span>
+        </div>
+        <ul class="rr-task-list" id="rrTaskList"></ul>
+        <p class="notebook__empty" id="rrTaskEmpty">Sin tareas pendientes.</p>
+        <form class="rr-inline-form" id="rrTaskForm" autocomplete="off">
+          <input type="text" id="rrTaskInput" maxlength="240" placeholder="Nueva tarea (ej: Agregar más comunas, pedir reseñas)…" required />
+          <button type="submit" class="btn btn--neon btn--sm">Agregar</button>
+        </form>
+      </section>
+
+      <section class="client-drawer__section" id="rrContactsSection" hidden>
+        <div class="client-drawer__section-head">
+          <h3>Contactos de la página</h3>
+          <span class="rr-section-count" id="rrContactCount">0</span>
+        </div>
+        <ul class="rr-contact-list" id="rrContactList"></ul>
+        <p class="notebook__empty" id="rrContactEmpty">Sin contactos vinculados.</p>
+        <form class="rr-contact-form" id="rrContactForm" autocomplete="off">
+          <div class="rr-contact-form__row">
+            <input type="text" id="rrContactName" maxlength="80" placeholder="Nombre o empresa" required />
+            <input type="tel" id="rrContactPhone" maxlength="24" placeholder="+56 9 1234 5678" />
+          </div>
+          <div class="rr-contact-form__row">
+            <select id="rrContactRole" aria-label="Rol del contacto">
+              <option value="tenant">Arrendatario actual</option>
+              <option value="trial">En prueba</option>
+              <option value="lead">Interesado / Suplente</option>
+            </select>
+            <input type="text" id="rrContactNote" maxlength="240" placeholder="Nota corta (opcional)" />
+            <button type="submit" class="btn btn--neon btn--sm">+ Contacto</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="client-drawer__section">
+        <div class="client-drawer__section-head">
+          <h3>Configuración del activo</h3>
+        </div>
+        <form class="rr-form" id="rrForm" autocomplete="off">
+          <input type="hidden" id="rrIdField" value="" />
+          <div class="rr-form__grid">
+            <label class="field rr-form__full">
+              <span>Nombre o proyecto</span>
+              <input type="text" id="rrTitle" maxlength="80" required placeholder="Ej: Fletes Antofagasta" />
+            </label>
+            <label class="field rr-form__full">
+              <span>Dominio / URL <em class="field__optional">(opcional si es próximo proyecto)</em></span>
+              <input type="text" id="rrSiteUrl" maxlength="300" list="rrGscHosts" placeholder="https://fletesantofagasta.cl" />
+              <datalist id="rrGscHosts"></datalist>
+            </label>
+            <label class="field">
+              <span>Nicho</span>
+              <input type="text" id="rrNiche" maxlength="40" placeholder="Industrial, Salud, Legal…" />
+            </label>
+            <label class="field">
+              <span>Ciudad / Zona</span>
+              <input type="text" id="rrCity" maxlength="60" placeholder="La Serena, Coquimbo…" />
+            </label>
+            <label class="field">
+              <span>Estado</span>
+              <select id="rrStage">
+                <option value="available">Disponible</option>
+                <option value="trial">En prueba</option>
+                <option value="rented">Arrendada</option>
+                <option value="incubating">Incubando (SEO)</option>
+                <option value="upcoming">Próximo proyecto</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Prioridad (Ojo encima)</span>
+              <select id="rrPriority">
+                <option value="3">Alta (P1)</option>
+                <option value="2" selected>Media (P2)</option>
+                <option value="1">Baja (P3)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Canon mensual (CLP)</span>
+              <input type="number" id="rrMonthlyCLP" min="0" step="1000" placeholder="150000" />
+            </label>
+            <label class="field">
+              <span>Día de cobro</span>
+              <input type="number" id="rrBillingDay" min="0" max="31" placeholder="1 - 31" />
+            </label>
+            <label class="field">
+              <span>Ficha GMB</span>
+              <select id="rrGmbStatus">
+                <option value="none">Sin ficha</option>
+                <option value="pending">En trámite / Pendiente</option>
+                <option value="active">Activa en Maps</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Ciclo revisión (días)</span>
+              <input type="number" id="rrCycleDays" min="7" max="180" value="45" />
+            </label>
+            <label class="field">
+              <span>Última revisión flujo</span>
+              <input type="date" id="rrLastReviewedAt" />
+            </label>
+            <label class="field">
+              <span>Fin periodo prueba</span>
+              <input type="date" id="rrTrialEndsAt" />
+            </label>
+            <label class="field rr-form__full">
+              <span>URL Ficha GMB <em class="field__optional">(opcional)</em></span>
+              <input type="url" id="rrGmbUrl" maxlength="500" placeholder="https://maps.google.com/..." />
+            </label>
+            <label class="field rr-form__check rr-form__full">
+              <input type="checkbox" id="rrFlowOk" />
+              <span>La página tiene buen flujo de visitas / leads</span>
+            </label>
+            <label class="field rr-form__full">
+              <span>Notas rápidas</span>
+              <textarea id="rrNotes" maxlength="2000" rows="2" placeholder="Observaciones del nicho, ideas, dominio…"></textarea>
+            </label>
+          </div>
+          <div class="rr-form__actions">
+            <button type="submit" class="btn btn--neon" id="btnRrSave">Guardar cambios</button>
+            <button type="button" class="btn btn--danger" id="btnRrDelete" hidden>Eliminar</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </aside>
+
+  <script src="app.js?v=20261204a"></script>
   <script src="shell.js?v=20261125b"></script>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

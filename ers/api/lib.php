@@ -267,9 +267,131 @@ function ersSanitizeIgnoredHosts($items): array
     return $out;
 }
 
+/** Items de Rank & Rent: activos SEO propios + pipeline de próximos proyectos. */
+function ersSanitizeRankRent($items): array
+{
+    if (!is_array($items)) {
+        return [];
+    }
+
+    $validStages = ['rented', 'trial', 'available', 'incubating', 'upcoming'];
+    $validGmb = ['none', 'pending', 'active'];
+    $validRoles = ['tenant', 'trial', 'lead'];
+
+    $out = [];
+    foreach (array_slice($items, 0, 500) as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $title = trim((string) ($row['title'] ?? ''));
+        $siteUrl = ersClip(trim((string) ($row['siteUrl'] ?? '')), 300);
+        if ($title === '' && $siteUrl === '') {
+            continue;
+        }
+
+        $stage = strtolower(trim((string) ($row['stage'] ?? 'available')));
+        if (!in_array($stage, $validStages, true)) {
+            $stage = 'available';
+        }
+
+        $gmbStatus = strtolower(trim((string) ($row['gmbStatus'] ?? 'none')));
+        if (!in_array($gmbStatus, $validGmb, true)) {
+            $gmbStatus = 'none';
+        }
+
+        $cycle = (int) ($row['reviewCycleDays'] ?? 45);
+        if ($cycle < 7) {
+            $cycle = 45;
+        }
+        if ($cycle > 180) {
+            $cycle = 180;
+        }
+
+        $lastReviewedAt = (string) ($row['lastReviewedAt'] ?? '');
+        if ($lastReviewedAt !== '' && !preg_match('#^\d{4}-\d{2}-\d{2}$#', $lastReviewedAt)) {
+            $lastReviewedAt = '';
+        }
+
+        $trialEndsAt = (string) ($row['trialEndsAt'] ?? '');
+        if ($trialEndsAt !== '' && !preg_match('#^\d{4}-\d{2}-\d{2}$#', $trialEndsAt)) {
+            $trialEndsAt = '';
+        }
+
+        $billingDay = max(0, min(31, (int) ($row['billingDay'] ?? 0)));
+
+        $contacts = [];
+        if (is_array($row['contacts'] ?? null)) {
+            foreach (array_slice($row['contacts'], 0, 30) as $c) {
+                if (!is_array($c)) {
+                    continue;
+                }
+                $cName = trim((string) ($c['name'] ?? ''));
+                $cPhone = ersClip(trim((string) ($c['phone'] ?? '')), 24);
+                if ($cName === '' && $cPhone === '') {
+                    continue;
+                }
+                $role = strtolower(trim((string) ($c['role'] ?? 'lead')));
+                if (!in_array($role, $validRoles, true)) {
+                    $role = 'lead';
+                }
+                $contacts[] = [
+                    'id' => ersClip((string) ($c['id'] ?? ''), 64) ?: ersUuid(),
+                    'name' => ersClip($cName !== '' ? $cName : $cPhone, 80),
+                    'phone' => $cPhone,
+                    'role' => $role,
+                    'note' => ersClip(trim((string) ($c['note'] ?? '')), 240),
+                ];
+            }
+        }
+
+        $tasks = [];
+        if (is_array($row['tasks'] ?? null)) {
+            foreach (array_slice($row['tasks'], 0, 60) as $t) {
+                if (!is_array($t)) {
+                    continue;
+                }
+                $tTitle = trim((string) ($t['title'] ?? ''));
+                if ($tTitle === '') {
+                    continue;
+                }
+                $tasks[] = [
+                    'id' => ersClip((string) ($t['id'] ?? ''), 64) ?: ersUuid(),
+                    'title' => ersClip($tTitle, 240),
+                    'done' => !empty($t['done']),
+                    'createdAt' => (int) ($t['createdAt'] ?? 0),
+                ];
+            }
+        }
+
+        $out[] = [
+            'id' => ersClip((string) ($row['id'] ?? ''), 64) ?: ersUuid(),
+            'code' => ersClip(trim((string) ($row['code'] ?? '')), 16),
+            'title' => ersClip($title !== '' ? $title : $siteUrl, 80),
+            'siteUrl' => $siteUrl,
+            'niche' => ersClip(trim((string) ($row['niche'] ?? '')), 40),
+            'city' => ersClip(trim((string) ($row['city'] ?? '')), 60),
+            'stage' => $stage,
+            'priority' => ersTaskPriority($row['priority'] ?? 2),
+            'flowOk' => !empty($row['flowOk']),
+            'reviewCycleDays' => $cycle,
+            'lastReviewedAt' => $lastReviewedAt,
+            'gmbStatus' => $gmbStatus,
+            'gmbUrl' => ersClip(trim((string) ($row['gmbUrl'] ?? '')), 500),
+            'monthlyCLP' => max(0, (int) ($row['monthlyCLP'] ?? 0)),
+            'billingDay' => $billingDay,
+            'trialEndsAt' => $trialEndsAt,
+            'contacts' => $contacts,
+            'tasks' => $tasks,
+            'notes' => ersClip(trim((string) ($row['notes'] ?? '')), 2000),
+            'createdAt' => (int) ($row['createdAt'] ?? 0),
+        ];
+    }
+    return $out;
+}
+
 function ersEmptyStore(): array
 {
-    return ['clients' => [], 'requests' => [], 'tasks' => [], 'dismissed' => [], 'ignoredHosts' => []];
+    return ['clients' => [], 'requests' => [], 'tasks' => [], 'dismissed' => [], 'ignoredHosts' => [], 'rankRent' => []];
 }
 
 function ersReadStore(?string $path = null): array
@@ -295,6 +417,7 @@ function ersReadStore(?string $path = null): array
         'tasks' => ersSanitizeTasks($data['tasks'] ?? null),
         'dismissed' => ersSanitizeDismissed($data['dismissed'] ?? null),
         'ignoredHosts' => ersSanitizeIgnoredHosts($data['ignoredHosts'] ?? null),
+        'rankRent' => ersSanitizeRankRent($data['rankRent'] ?? null),
     ];
 }
 
@@ -313,6 +436,7 @@ function ersWriteStore(array $data, ?string $path = null): bool
             'tasks' => $data['tasks'] ?? [],
             'dismissed' => $data['dismissed'] ?? [],
             'ignoredHosts' => $data['ignoredHosts'] ?? [],
+            'rankRent' => $data['rankRent'] ?? [],
             'updatedAt' => gmdate('c'),
         ],
         JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE

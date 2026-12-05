@@ -47,7 +47,7 @@ class Store {
   };
 
   static API = "./api/store.php";
-  static cache = { clients: [], requests: [], tasks: [], dismissed: [], ignoredHosts: [] };
+  static cache = { clients: [], requests: [], tasks: [], dismissed: [], ignoredHosts: [], rankRent: [] };
 
   static async init() {
     const res = await fetch(Store.API, { headers: { Accept: "application/json" } });
@@ -60,12 +60,13 @@ class Store {
       tasks: Array.isArray(data.tasks) ? data.tasks : [],
       dismissed: Array.isArray(data.dismissed) ? data.dismissed : [],
       ignoredHosts: Array.isArray(data.ignoredHosts) ? data.ignoredHosts : [],
+      rankRent: Array.isArray(data.rankRent) ? data.rankRent : [],
     };
     return Store.cache;
   }
 
-  static async save(clients, requests, tasks, dismissed, ignoredHosts) {
-    Store.cache = { clients, requests, tasks, dismissed, ignoredHosts };
+  static async save(clients, requests, tasks, dismissed, ignoredHosts, rankRent = Store.cache.rankRent) {
+    Store.cache = { clients, requests, tasks, dismissed, ignoredHosts, rankRent };
     const res = await fetch(Store.API, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -1160,6 +1161,178 @@ class Agenda {
 }
 
 /* ------------------------------------------------------------
+   Rank & Rent
+   ------------------------------------------------------------ */
+class RankRentModule {
+  static STAGES = {
+    rented: { label: "Arrendada", tone: "rented" },
+    trial: { label: "En prueba", tone: "trial" },
+    available: { label: "Disponible", tone: "available" },
+    incubating: { label: "Incubando", tone: "incubating" },
+    upcoming: { label: "Próximo", tone: "upcoming" },
+  };
+
+  static GMB_STATES = {
+    none: { label: "Sin ficha", tone: "off" },
+    pending: { label: "Pendiente", tone: "warn" },
+    active: { label: "Activa", tone: "on" },
+  };
+
+  static PRIORITIES = {
+    3: { short: "P1", label: "Alta", tone: "high" },
+    2: { short: "P2", label: "Media", tone: "med" },
+    1: { short: "P3", label: "Baja", tone: "low" },
+  };
+
+  static CONTACT_ROLES = {
+    tenant: "Arrendatario",
+    trial: "En prueba",
+    lead: "Interesado",
+  };
+
+  static migrate(item) {
+    const row = { ...(item || {}) };
+    row.id = String(row.id || `rr-${Date.now()}`);
+    row.code = String(row.code || "");
+    row.title = String(row.title || row.siteUrl || "Sin nombre");
+    row.siteUrl = String(row.siteUrl || "");
+    row.niche = String(row.niche || "");
+    row.city = String(row.city || "");
+    row.stage = RankRentModule.STAGES[row.stage] ? row.stage : "available";
+    row.priority = [1, 2, 3].includes(Number(row.priority)) ? Number(row.priority) : 2;
+    row.flowOk = Boolean(row.flowOk);
+    const cycle = Number(row.reviewCycleDays);
+    row.reviewCycleDays = Number.isFinite(cycle) && cycle >= 7 && cycle <= 180 ? cycle : 45;
+    row.lastReviewedAt = typeof row.lastReviewedAt === "string" ? row.lastReviewedAt : "";
+    row.gmbStatus = RankRentModule.GMB_STATES[row.gmbStatus] ? row.gmbStatus : "none";
+    row.gmbUrl = String(row.gmbUrl || "");
+    row.monthlyCLP = Math.max(0, Number(row.monthlyCLP) || 0);
+    row.billingDay = Math.max(0, Math.min(31, Number(row.billingDay) || 0));
+    row.trialEndsAt = typeof row.trialEndsAt === "string" ? row.trialEndsAt : "";
+    row.contacts = Array.isArray(row.contacts) ? row.contacts : [];
+    row.tasks = Array.isArray(row.tasks) ? row.tasks : [];
+    row.notes = String(row.notes || "");
+    row.createdAt = Number(row.createdAt) || Date.now();
+    return row;
+  }
+
+  static hostOf(item) {
+    const raw = String(item?.siteUrl || "").trim();
+    if (!raw) return "";
+    return GscModule.hostOf(raw.includes("://") ? raw : `https://${raw}`);
+  }
+
+  static nextCode(items) {
+    let max = 0;
+    (items || []).forEach((item) => {
+      const m = /^RR(\d+)$/i.exec(String(item.code || "").trim());
+      if (m) max = Math.max(max, Number(m[1]));
+    });
+    return `RR${String(max + 1).padStart(2, "0")}`;
+  }
+
+  static reviewInfo(item) {
+    const cycle = Math.max(7, Math.min(180, Number(item.reviewCycleDays) || 45));
+    if (item.stage === "upcoming" && !item.lastReviewedAt) {
+      return { state: "upcoming", daysLeft: null, label: "Por lanzar", short: "Próximo", overdue: false, dueSoon: false };
+    }
+    if (!item.lastReviewedAt || !/^\d{4}-\d{2}-\d{2}$/.test(item.lastReviewedAt)) {
+      return { state: "unreviewed", daysLeft: -1, label: "Sin revisar", short: "Sin rev.", overdue: true, dueSoon: true };
+    }
+    const today = BillingModule.startOfDay();
+    const last = BillingModule.startOfDay(BillingModule.parseDate(item.lastReviewedAt));
+    const elapsed = Math.round((today - last) / 86400000);
+    const daysLeft = cycle - elapsed;
+    const overdue = daysLeft < 0;
+    const dueToday = daysLeft === 0;
+    const dueSoon = daysLeft >= 0 && daysLeft <= 7;
+    const label = overdue
+      ? `Vencida ${Math.abs(daysLeft)}d`
+      : dueToday
+        ? "Toca hoy"
+        : `Faltan ${daysLeft}d`;
+    const short = overdue ? `-${Math.abs(daysLeft)}d` : dueToday ? "Hoy" : `${daysLeft}d`;
+    return {
+      state: overdue ? "overdue" : dueSoon ? "soon" : "ok",
+      daysLeft,
+      label,
+      short,
+      overdue,
+      dueSoon,
+    };
+  }
+
+  static trialDaysLeft(item) {
+    if (item.stage !== "trial" || !item.trialEndsAt || !/^\d{4}-\d{2}-\d{2}$/.test(item.trialEndsAt)) {
+      return null;
+    }
+    return BillingModule.daysUntil(item.trialEndsAt);
+  }
+
+  static openTasks(item) {
+    return (item.tasks || []).filter((t) => !t.done);
+  }
+
+  static primaryContact(item) {
+    const list = item.contacts || [];
+    return (
+      list.find((c) => c.role === "tenant") ||
+      list.find((c) => c.role === "trial") ||
+      list[0] ||
+      null
+    );
+  }
+
+  static attentionScore(item, effectiveGmbStatus = item.gmbStatus) {
+    const prio = Number(item.priority) || 2;
+    const rev = RankRentModule.reviewInfo(item);
+    const trialDays = RankRentModule.trialDaysLeft(item);
+    const openCount = RankRentModule.openTasks(item).length;
+
+    let score = prio * 100;
+    if (item.stage === "upcoming") {
+      score -= 80;
+    } else {
+      if (rev.state === "unreviewed") score += 160;
+      else if (rev.overdue) score += 140 + Math.min(60, Math.abs(rev.daysLeft));
+      else if (rev.dueSoon) score += 65;
+
+      if (item.stage === "available" && item.flowOk) score += 90;
+      if (trialDays !== null && trialDays <= 5) score += 120;
+      if (effectiveGmbStatus !== "active") score += 20;
+    }
+    score += Math.min(45, openCount * 15);
+    return score;
+  }
+
+  static needsAttention(item) {
+    const rev = RankRentModule.reviewInfo(item);
+    const trialDays = RankRentModule.trialDaysLeft(item);
+    return (
+      Number(item.priority) === 3 ||
+      rev.overdue ||
+      rev.dueSoon ||
+      (item.stage === "available" && item.flowOk) ||
+      (trialDays !== null && trialDays <= 7) ||
+      RankRentModule.openTasks(item).length > 0
+    );
+  }
+
+  static cyclePriority(current) {
+    const n = Number(current) || 2;
+    if (n === 3) return 2;
+    if (n === 2) return 1;
+    return 3;
+  }
+
+  static cycleGmb(current) {
+    if (current === "none") return "pending";
+    if (current === "pending") return "active";
+    return "none";
+  }
+}
+
+/* ------------------------------------------------------------
    Controlador
    ------------------------------------------------------------ */
 class AppController {
@@ -1171,12 +1344,18 @@ class AppController {
     return false;
   }
 
-  constructor({ clients, requests, tasks, dismissed = [], ignoredHosts = [] }) {
+  constructor({ clients, requests, tasks, dismissed = [], ignoredHosts = [], rankRent = [] }) {
     this.clients = clients.map(BillingModule.migrateClient);
     this.requests = requests;
     this.tasks = tasks;
     this.dismissed = dismissed;
     this.ignoredHosts = ignoredHosts;
+    this.rankRent = (Array.isArray(rankRent) ? rankRent : []).map(RankRentModule.migrate);
+    this.rrFilter = "all";
+    this.rrSort = "focus";
+    this.rrQuery = "";
+    this.editingRrId = null;
+    this.rrGbpQueued = new Set();
 
     this.timerId = null;
     this.toastTimer = null;
@@ -1257,8 +1436,20 @@ class AppController {
 
   static #collectDom() {
     const ids = [
-      "panelClients", "panelSeo",
-      "btnModuleClients", "btnModuleSeo",
+      "panelClients", "panelSeo", "panelRankRent",
+      "btnModuleClients", "btnModuleSeo", "btnModuleRankRent",
+      "rrSort", "btnRrNew", "rrKpis", "rrKpiMrr", "rrKpiMrrMeta", "rrKpiReady", "rrKpiReadyMeta",
+      "rrKpiDue", "rrKpiDueMeta", "rrKpiUpcoming", "rrKpiUpcomingMeta",
+      "rrFilters", "rrSearch", "rrBoard", "rrEmpty", "rrEmptyText", "rrCount",
+      "rrDrawer", "rrDrawerBackdrop", "rrDrawerCode", "rrDrawerTitle", "rrDrawerMeta",
+      "btnRrDrawerSeo", "btnRrDrawerClose", "rrDrawerQuick",
+      "btnRrQuickFlow", "btnRrQuickReview", "btnRrQuickGmb", "btnRrQuickPrio",
+      "rrTasksSection", "rrTaskCount", "rrTaskList", "rrTaskEmpty", "rrTaskForm", "rrTaskInput",
+      "rrContactsSection", "rrContactCount", "rrContactList", "rrContactEmpty", "rrContactForm",
+      "rrContactName", "rrContactPhone", "rrContactRole", "rrContactNote",
+      "rrForm", "rrIdField", "rrTitle", "rrSiteUrl", "rrGscHosts", "rrNiche", "rrCity",
+      "rrStage", "rrPriority", "rrMonthlyCLP", "rrBillingDay", "rrGmbStatus", "rrCycleDays",
+      "rrLastReviewedAt", "rrTrialEndsAt", "rrGmbUrl", "rrFlowOk", "rrNotes", "btnRrSave", "btnRrDelete",
       "clientSearch",
       "seoSticky", "seoStickyName", "seoStickyHost",
       "connectionsGrid", "gaPanel", "gaBadge", "gaMeta", "gaBody", "gaConnectWrap", "gaQuickSelect", "btnGaQuickSave", "gaQuickHint",
@@ -1353,12 +1544,16 @@ class AppController {
     this.tasks = Array.isArray(store.tasks) ? store.tasks : this.tasks;
     this.dismissed = Array.isArray(store.dismissed) ? store.dismissed : this.dismissed;
     this.ignoredHosts = Array.isArray(store.ignoredHosts) ? store.ignoredHosts : this.ignoredHosts;
+    if (Array.isArray(store.rankRent)) {
+      this.rankRent = store.rankRent.map(RankRentModule.migrate);
+    }
     Store.cache = {
       clients: this.clients,
       requests: this.requests,
       tasks: this.tasks,
       dismissed: this.dismissed,
       ignoredHosts: this.ignoredHosts,
+      rankRent: this.rankRent,
     };
     this.renderAll();
     if (this.profileClientId && this.dom.clientDrawer && !this.dom.clientDrawer.hidden) {
@@ -1366,13 +1561,16 @@ class AppController {
     } else if (this.notebookClientId && this.dom.notebookModal && !this.dom.notebookModal.hidden) {
       this.renderNotebook();
     }
+    if (this.editingRrId && this.dom.rrDrawer && !this.dom.rrDrawer.hidden) {
+      this.renderRrDrawer();
+    }
   }
 
   async persistState() {
     if (this.isSaving) return;
     this.isSaving = true;
     try {
-      await Store.save(this.clients, this.requests, this.tasks, this.dismissed, this.ignoredHosts);
+      await Store.save(this.clients, this.requests, this.tasks, this.dismissed, this.ignoredHosts, this.rankRent);
     } catch (err) {
       this.showToast(err.message || "Error al guardar");
       throw err;
@@ -1385,9 +1583,12 @@ class AppController {
   bindEvents() {
     this.dom.btnModuleClients.addEventListener("click", () => this.setModule("clients"));
     this.dom.btnModuleSeo.addEventListener("click", () => this.setModule("seo"));
+    this.dom.btnModuleRankRent?.addEventListener("click", () => this.setModule("rankrent"));
     this.dom.statBilling.addEventListener("click", () => this.setModule("clients"));
     this.dom.statMrr.addEventListener("click", () => this.setModule("clients"));
     this.dom.statAlerts.addEventListener("click", () => this.setModule("seo"));
+
+    this.bindRankRentEvents();
 
     document.getElementById("btnOpenClientModal").addEventListener("click", () => this.openCreateClient());
     document.getElementById("btnOpenRequestModal").addEventListener("click", () => this.openRequestModal());
@@ -1414,6 +1615,7 @@ class AppController {
       }
       this.closeSeoReport();
       this.closeClientProfile();
+      this.closeRrDrawer();
       AppController.MODALS.forEach((id) => this.closeModal(id));
     });
 
@@ -1791,7 +1993,7 @@ class AppController {
 
   /* ---------- Navegación ---------- */
   setModule(module, { persist = true, silent = false } = {}) {
-    const valid = ["clients", "seo"];
+    const valid = ["clients", "seo", "rankrent"];
     this.module = valid.includes(module) ? module : "seo";
     if (persist) localStorage.setItem(Store.KEYS.module, this.module);
     if (this.module !== "seo" && this.apiInspectorOpen) this.closeApiInspector();
@@ -1799,6 +2001,7 @@ class AppController {
     const map = {
       clients: [this.dom.btnModuleClients, this.dom.panelClients],
       seo: [this.dom.btnModuleSeo, this.dom.panelSeo],
+      rankrent: [this.dom.btnModuleRankRent, this.dom.panelRankRent],
     };
     Object.entries(map).forEach(([key, [btn, panel]]) => {
       if (!btn || !panel) return;
@@ -1808,6 +2011,10 @@ class AppController {
 
     if (this.module === "clients") this.renderSwarm();
     if (this.module === "seo" && !silent) this.renderSeo();
+    if (this.module === "rankrent") {
+      this.renderRankRent();
+      this.warmRankRentGbp();
+    }
   }
 
   setView(view) {
@@ -1998,6 +2205,8 @@ class AppController {
     this.renderUnlinked();
     this.renderSwarm();
     this.renderRequests();
+    this.renderRankRent();
+    this.renderRrGscDatalist();
     if (this.profileClientId && this.dom.clientDrawer && !this.dom.clientDrawer.hidden) {
       this.renderClientProfile();
     }
@@ -2892,6 +3101,12 @@ class AppController {
       });
     });
 
+    (this.rankRent || []).forEach((item) => {
+      const host = RankRentModule.hostOf(item);
+      if (!host || seen.has(host)) return;
+      seen.set(host, { host, label: item.title || host, clientId: "", rankRentId: item.id });
+    });
+
     [...this.seoProperties.map((p) => p.host), ...(this.seoConnection?.hosts || [])].forEach(
       (host) => {
         if (!host || seen.has(host) || ignored.has(host)) return;
@@ -2902,9 +3117,9 @@ class AppController {
     return [...seen.values()];
   }
 
-  /** Sitios que SEO ve y todavía no tienen cliente vinculado. */
+  /** Sitios que SEO ve y todavía no tienen cliente ni activo Rank & Rent vinculado. */
   unlinkedHosts() {
-    return this.seoHosts().filter((entry) => !entry.clientId);
+    return this.seoHosts().filter((entry) => !entry.clientId && !entry.rankRentId);
   }
 
   /** Precarga en background: respeta caché local/server (6h). Solo pide a Google lo viejo o faltante. */
@@ -2920,8 +3135,10 @@ class AppController {
     }
     this.renderStats();
     this.renderUnlinked();
+    this.renderRrGscDatalist();
     this.loadGaCatalog();
     if (this.module === "seo") this.renderSeo();
+    if (this.module === "rankrent") this.renderRankRent();
 
     try {
       const hosts = this.seoHosts().map((h) => h.host).filter(Boolean);
@@ -2956,6 +3173,7 @@ class AppController {
           this.renderUnlinked();
           if (this.module === "clients") this.renderSwarm();
           if (this.module === "seo" && host === this.seoHost) this.renderSeo();
+          if (this.module === "rankrent") this.renderRankRent();
           if (this.profileClientId) this.renderClientProfile();
         }
         await new Promise((r) => setTimeout(r, pauseMs));
@@ -2964,6 +3182,7 @@ class AppController {
       this.renderStats();
       this.renderAgenda();
       if (this.module === "seo") this.renderSeo();
+      if (this.module === "rankrent") this.renderRankRent();
     } finally {
       this.warming = false;
     }
@@ -9111,6 +9330,948 @@ class AppController {
 
     grid.appendChild(fragment);
     if (this.highlightDate) this.setChartHighlight(this.highlightDate);
+  }
+
+  /* ---------- Rank & Rent ---------- */
+  bindRankRentEvents() {
+    this.dom.btnRrNew?.addEventListener("click", () => this.openRrDrawer(null));
+    this.dom.btnRrDrawerClose?.addEventListener("click", () => this.closeRrDrawer());
+    this.dom.rrDrawerBackdrop?.addEventListener("click", () => this.closeRrDrawer());
+
+    this.dom.btnRrDrawerSeo?.addEventListener("click", () => {
+      const item = this.rankRent.find((x) => x.id === this.editingRrId);
+      const host = RankRentModule.hostOf(item);
+      if (!host) return;
+      this.closeRrDrawer();
+      this.selectSeoHost(host);
+      this.setModule("seo");
+    });
+
+    this.dom.rrSort?.addEventListener("change", () => {
+      this.rrSort = this.dom.rrSort.value || "focus";
+      this.renderRankRent();
+    });
+
+    this.dom.rrSearch?.addEventListener("input", () => {
+      this.rrQuery = this.dom.rrSearch.value.trim().toLowerCase();
+      this.renderRankRent();
+    });
+
+    this.dom.rrFilters?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rr-filter]");
+      if (!btn) return;
+      this.setRrFilter(btn.dataset.rrFilter);
+    });
+
+    this.dom.rrKpis?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rr-kpi]");
+      if (!btn) return;
+      const kpi = btn.dataset.rrKpi;
+      if (kpi === "rented") this.setRrFilter("rented");
+      else if (kpi === "ready") this.setRrFilter("available");
+      else if (kpi === "due") this.setRrFilter("attention");
+      else if (kpi === "upcoming") this.setRrFilter("upcoming");
+    });
+
+    this.dom.rrBoard?.addEventListener("click", (e) => this.handleRrBoardClick(e));
+
+    this.dom.btnRrQuickFlow?.addEventListener("click", () => {
+      if (this.editingRrId) this.toggleRrFlow(this.editingRrId);
+    });
+    this.dom.btnRrQuickReview?.addEventListener("click", () => {
+      if (this.editingRrId) this.markRrReviewed(this.editingRrId);
+    });
+    this.dom.btnRrQuickGmb?.addEventListener("click", () => {
+      if (this.editingRrId) this.cycleRrGmb(this.editingRrId);
+    });
+    this.dom.btnRrQuickPrio?.addEventListener("click", () => {
+      if (this.editingRrId) this.cycleRrPriority(this.editingRrId);
+    });
+
+    this.dom.rrTaskForm?.addEventListener("submit", (e) => this.handleRrTaskAdd(e));
+    this.dom.rrTaskList?.addEventListener("click", (e) => this.handleRrTaskClick(e));
+    this.dom.rrContactForm?.addEventListener("submit", (e) => this.handleRrContactAdd(e));
+    this.dom.rrContactList?.addEventListener("click", (e) => this.handleRrContactClick(e));
+    this.dom.rrForm?.addEventListener("submit", (e) => this.handleRrFormSubmit(e));
+    this.dom.btnRrDelete?.addEventListener("click", () => {
+      if (this.editingRrId) this.deleteRrItem(this.editingRrId);
+    });
+
+    this.dom.rrSiteUrl?.addEventListener("change", () => {
+      if (this.dom.rrTitle && !this.dom.rrTitle.value.trim() && this.dom.rrSiteUrl.value.trim()) {
+        const host = GscModule.hostOf(
+          this.dom.rrSiteUrl.value.includes("://")
+            ? this.dom.rrSiteUrl.value
+            : `https://${this.dom.rrSiteUrl.value}`
+        );
+        if (host) this.dom.rrTitle.value = host;
+      }
+    });
+  }
+
+  setRrFilter(filter) {
+    this.rrFilter = filter || "all";
+    this.dom.rrFilters?.querySelectorAll("[data-rr-filter]").forEach((btn) => {
+      const active = btn.dataset.rrFilter === this.rrFilter;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    this.renderRankRent();
+  }
+
+  renderRrGscDatalist() {
+    const dl = this.dom.rrGscHosts;
+    if (!dl) return;
+    const hosts = [...new Set([
+      ...(this.seoProperties || []).map((p) => p.host),
+      ...(this.seoConnection?.hosts || []),
+    ])].filter(Boolean);
+    dl.innerHTML = "";
+    hosts.forEach((host) => {
+      const opt = document.createElement("option");
+      opt.value = `https://${host}`;
+      dl.appendChild(opt);
+    });
+  }
+
+  effectiveRrGmb(item) {
+    const host = RankRentModule.hostOf(item);
+    const pack = host ? this.gbpData.get(host) : null;
+    const gbp = pack?.gbp || pack?.raw || null;
+    const linked = Boolean(gbp?.linked || gbp?.ok || gbp?.placeId);
+    if (linked) {
+      return {
+        status: "active",
+        url: gbp?.googleMapsUri || item.gmbUrl || "",
+        auto: true,
+        rating: gbp?.rating ?? null,
+        reviews: gbp?.userRatingCount ?? null,
+        name: gbp?.displayName || "",
+      };
+    }
+    return {
+      status: item.gmbStatus || "none",
+      url: item.gmbUrl || "",
+      auto: false,
+      rating: null,
+      reviews: null,
+      name: "",
+    };
+  }
+
+  async warmRankRentGbp() {
+    const hosts = (this.rankRent || [])
+      .map((item) => RankRentModule.hostOf(item))
+      .filter((host) => host && !this.gbpData.has(host) && !this.rrGbpQueued.has(host));
+    if (!hosts.length) return;
+    hosts.forEach((h) => this.rrGbpQueued.add(h));
+    let anyLinked = false;
+    for (const host of hosts) {
+      try {
+        const data = await GbpModule.status(host, false);
+        this.gbpData.set(host, data);
+        if (data?.gbp?.linked || data?.gbp?.ok || data?.gbp?.placeId) {
+          anyLinked = true;
+        }
+      } catch {
+        /* sin ficha o API key no configurada */
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    if (anyLinked && this.module === "rankrent") {
+      this.renderRankRent();
+    }
+  }
+
+  renderRankRent() {
+    if (!this.dom.panelRankRent) return;
+    const items = (this.rankRent || []).map(RankRentModule.migrate);
+
+    // KPIs globales sobre toda la cartera Rank & Rent
+    const rented = items.filter((i) => i.stage === "rented");
+    const trial = items.filter((i) => i.stage === "trial");
+    const mrr = rented.reduce((sum, i) => sum + (Number(i.monthlyCLP) || 0), 0);
+    const trialMrr = trial.reduce((sum, i) => sum + (Number(i.monthlyCLP) || 0), 0);
+    const ready = items.filter((i) => i.stage === "available" && i.flowOk);
+    const due = items.filter((i) => {
+      if (i.stage === "upcoming") return false;
+      const rev = RankRentModule.reviewInfo(i);
+      return rev.overdue || rev.dueSoon;
+    });
+    const overdueCount = due.filter((i) => RankRentModule.reviewInfo(i).overdue).length;
+    const upcoming = items.filter((i) => i.stage === "upcoming");
+
+    if (this.dom.rrKpiMrr) {
+      this.dom.rrKpiMrr.textContent = FinanceModule.formatCLP(mrr);
+      this.dom.rrKpiMrrMeta.textContent = trialMrr
+        ? `${rented.length} arrendada${rented.length === 1 ? "" : "s"} · +${FinanceModule.formatCLP(trialMrr)} prueba`
+        : `${rented.length} arrendada${rented.length === 1 ? "" : "s"}`;
+    }
+    if (this.dom.rrKpiReady) {
+      this.dom.rrKpiReady.textContent = String(ready.length);
+      this.dom.rrKpiReadyMeta.textContent = ready.length ? "Con buen flujo, listas" : "Ninguna libre con flujo";
+    }
+    if (this.dom.rrKpiDue) {
+      this.dom.rrKpiDue.textContent = String(due.length);
+      this.dom.rrKpiDueMeta.textContent = overdueCount
+        ? `${overdueCount} vencida${overdueCount === 1 ? "" : "s"}`
+        : due.length
+          ? "Vencen en ≤7d"
+          : "Todo al día";
+    }
+    if (this.dom.rrKpiUpcoming) {
+      this.dom.rrKpiUpcoming.textContent = String(upcoming.length);
+      this.dom.rrKpiUpcomingMeta.textContent = upcoming.length ? "En pipeline" : "Sin ideas cargadas";
+    }
+
+    if (this.dom.rrCount) {
+      this.dom.rrCount.textContent = `${items.length} activo${items.length === 1 ? "" : "s"}`;
+    }
+
+    // Filtrado
+    const q = this.rrQuery;
+    const filtered = items.filter((item) => {
+      if (this.rrFilter === "attention" && !RankRentModule.needsAttention(item)) return false;
+      if (["rented", "trial", "available", "upcoming"].includes(this.rrFilter) && item.stage !== this.rrFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const contactBlob = (item.contacts || []).map((c) => `${c.name} ${c.phone}`).join(" ");
+      const hay = `${item.code} ${item.title} ${item.siteUrl} ${item.niche} ${item.city} ${contactBlob}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    // Ordenamiento
+    const sorted = [...filtered].sort((a, b) => {
+      if (this.rrSort === "mrr") {
+        const diff = (b.monthlyCLP || 0) - (a.monthlyCLP || 0);
+        if (diff !== 0) return diff;
+      } else if (this.rrSort === "review") {
+        const ra = RankRentModule.reviewInfo(a);
+        const rb = RankRentModule.reviewInfo(b);
+        const da = ra.daysLeft === null ? 9999 : ra.daysLeft;
+        const db = rb.daysLeft === null ? 9999 : rb.daysLeft;
+        if (da !== db) return da - db;
+      }
+      const sa = RankRentModule.attentionScore(a, this.effectiveRrGmb(a).status);
+      const sb = RankRentModule.attentionScore(b, this.effectiveRrGmb(b).status);
+      if (sb !== sa) return sb - sa;
+      return (b.monthlyCLP || 0) - (a.monthlyCLP || 0);
+    });
+
+    const board = this.dom.rrBoard;
+    if (!board) return;
+    board.innerHTML = "";
+
+    const hasAny = items.length > 0;
+    const hasVisible = sorted.length > 0;
+    board.hidden = !hasVisible;
+    if (this.dom.rrEmpty) {
+      this.dom.rrEmpty.hidden = hasVisible;
+      if (this.dom.rrEmptyText) {
+        this.dom.rrEmptyText.textContent = hasAny
+          ? "No hay páginas que coincidan con ese filtro o búsqueda."
+          : "Sin activos de Rank & Rent todavía. Agrega tu primera web o un próximo proyecto.";
+      }
+    }
+    if (!hasVisible) return;
+
+    const table = document.createElement("table");
+    table.className = "rr-table";
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th>Prio</th>
+          <th>Página / Proyecto</th>
+          <th>Estado · MRR</th>
+          <th>Flujo · 45d</th>
+          <th>GMB</th>
+          <th>Contacto</th>
+          <th>Tareas</th>
+        </tr>
+      </thead>
+    `;
+    const tbody = document.createElement("tbody");
+
+    sorted.forEach((item) => {
+      tbody.appendChild(this.#buildRrRow(item));
+    });
+
+    table.appendChild(tbody);
+    board.appendChild(table);
+  }
+
+  #buildRrRow(item) {
+    const tr = document.createElement("tr");
+    const prioInfo = RankRentModule.PRIORITIES[item.priority] || RankRentModule.PRIORITIES[2];
+    const stageInfo = RankRentModule.STAGES[item.stage] || RankRentModule.STAGES.available;
+    const rev = RankRentModule.reviewInfo(item);
+    const trialDays = RankRentModule.trialDaysLeft(item);
+    const host = RankRentModule.hostOf(item);
+    const seoSnap = host ? SeoStore.get(host) : null;
+    const gmb = this.effectiveRrGmb(item);
+    const gmbInfo = RankRentModule.GMB_STATES[gmb.status] || RankRentModule.GMB_STATES.none;
+    const openTasks = RankRentModule.openTasks(item);
+    const contact = RankRentModule.primaryContact(item);
+    const extraContacts = Math.max(0, (item.contacts || []).length - (contact ? 1 : 0));
+
+    tr.className = `rr-row rr-row--${stageInfo.tone}`;
+    if (rev.overdue && item.stage !== "upcoming") tr.classList.add("is-overdue");
+    tr.dataset.rrRow = item.id;
+
+    // 1. Prioridad (1 clic)
+    const tdPrio = document.createElement("td");
+    tdPrio.dataset.label = "Prioridad";
+    const prioBtn = document.createElement("button");
+    prioBtn.type = "button";
+    prioBtn.className = `rr-prio rr-prio--${prioInfo.tone}`;
+    prioBtn.dataset.rrPrio = item.id;
+    prioBtn.title = `Prioridad ${prioInfo.label} (clic para cambiar)`;
+    prioBtn.textContent = prioInfo.short;
+    tdPrio.appendChild(prioBtn);
+
+    // 2. Activo / Dominio + SEO
+    const tdAsset = document.createElement("td");
+    tdAsset.dataset.label = "Activo";
+    const assetWrap = document.createElement("div");
+    assetWrap.className = "rr-asset";
+
+    const titleBtn = document.createElement("button");
+    titleBtn.type = "button";
+    titleBtn.className = "rr-asset__title";
+    titleBtn.dataset.rrOpen = item.id;
+    titleBtn.textContent = item.title;
+    assetWrap.appendChild(titleBtn);
+
+    const sub = document.createElement("div");
+    sub.className = "rr-asset__sub";
+    if (host) {
+      const hostLink = document.createElement("a");
+      hostLink.className = "rr-asset__host";
+      hostLink.href = item.siteUrl.includes("://") ? item.siteUrl : `https://${host}`;
+      hostLink.target = "_blank";
+      hostLink.rel = "noopener";
+      hostLink.textContent = host;
+      sub.appendChild(hostLink);
+    }
+    const tags = [item.niche, item.city].filter(Boolean).join(" · ");
+    if (tags) {
+      const tagSpan = document.createElement("span");
+      tagSpan.className = "rr-asset__meta";
+      tagSpan.textContent = tags;
+      sub.appendChild(tagSpan);
+    }
+    if (seoSnap && !seoSnap.error && seoSnap.summary) {
+      const gscSpan = document.createElement("span");
+      gscSpan.className = "rr-asset__clicks";
+      gscSpan.textContent = `${GscModule.fmt(seoSnap.summary.clicks)} clics`;
+      sub.appendChild(gscSpan);
+    }
+    if (host) {
+      const seoBtn = document.createElement("button");
+      seoBtn.type = "button";
+      seoBtn.className = "rr-mini-link";
+      seoBtn.dataset.rrSeo = host;
+      seoBtn.textContent = "SEO";
+      sub.appendChild(seoBtn);
+    }
+    assetWrap.appendChild(sub);
+    tdAsset.appendChild(assetWrap);
+
+    // 3. Estado comercial + MRR
+    const tdStage = document.createElement("td");
+    tdStage.dataset.label = "Estado";
+    const stageWrap = document.createElement("div");
+    stageWrap.className = "rr-stage-cell";
+    const stagePill = document.createElement("button");
+    stagePill.type = "button";
+    stagePill.className = `rr-stage rr-stage--${stageInfo.tone}`;
+    stagePill.dataset.rrOpen = item.id;
+    stagePill.textContent = stageInfo.label;
+    stageWrap.appendChild(stagePill);
+
+    const moneyLine = document.createElement("span");
+    moneyLine.className = "rr-money";
+    if (item.monthlyCLP > 0) {
+      moneyLine.textContent = FinanceModule.formatCLP(item.monthlyCLP) + (item.billingDay ? ` · día ${item.billingDay}` : "");
+    } else if (trialDays !== null) {
+      moneyLine.textContent = trialDays < 0 ? "Prueba vencida" : trialDays === 0 ? "Prueba vence hoy" : `Prueba ${trialDays}d`;
+    } else {
+      moneyLine.textContent = item.stage === "upcoming" ? "En cola" : "—";
+    }
+    stageWrap.appendChild(moneyLine);
+    tdStage.appendChild(stageWrap);
+
+    // 4. Buen flujo + Reloj 45d (1 clic)
+    const tdFlow = document.createElement("td");
+    tdFlow.dataset.label = "Flujo · 45d";
+    const flowWrap = document.createElement("div");
+    flowWrap.className = "rr-flow-cell";
+
+    const flowBtn = document.createElement("button");
+    flowBtn.type = "button";
+    flowBtn.className = `rr-pill ${item.flowOk ? "is-ok" : "is-muted"}`;
+    flowBtn.dataset.rrFlow = item.id;
+    flowBtn.title = "Clic para marcar o desmarcar buen flujo";
+    flowBtn.textContent = item.flowOk ? "✓ Buen flujo" : "○ Sin flujo";
+
+    const revBtn = document.createElement("button");
+    revBtn.type = "button";
+    revBtn.className = `rr-rev rr-rev--${rev.state}`;
+    revBtn.dataset.rrReview = item.id;
+    revBtn.title = `Última revisión: ${item.lastReviewedAt || "Nunca"} · Clic para marcar revisado hoy (reinicia ${item.reviewCycleDays}d)`;
+    revBtn.textContent = item.stage === "upcoming" && !item.lastReviewedAt ? "Por lanzar" : `${rev.label} ↻`;
+
+    flowWrap.append(flowBtn, revBtn);
+    tdFlow.appendChild(flowWrap);
+
+    // 5. Ficha GMB (1 clic)
+    const tdGmb = document.createElement("td");
+    tdGmb.dataset.label = "GMB";
+    const gmbWrap = document.createElement("div");
+    gmbWrap.className = "rr-gmb-cell";
+    const gmbBtn = document.createElement("button");
+    gmbBtn.type = "button";
+    gmbBtn.className = `rr-pill is-gmb-${gmbInfo.tone}`;
+    gmbBtn.dataset.rrGmb = item.id;
+    gmbBtn.title = gmb.auto ? "Detectada automáticamente desde Google Maps" : "Clic para cambiar estado de GMB";
+    gmbBtn.textContent = gmb.status === "active"
+      ? (gmb.rating != null ? `✓ GMB ${gmb.rating}★` : "✓ GMB")
+      : gmbInfo.label;
+    gmbWrap.appendChild(gmbBtn);
+    if (gmb.url) {
+      const mapsLink = document.createElement("a");
+      mapsLink.className = "rr-mini-link";
+      mapsLink.href = gmb.url;
+      mapsLink.target = "_blank";
+      mapsLink.rel = "noopener";
+      mapsLink.textContent = "Maps";
+      gmbWrap.appendChild(mapsLink);
+    }
+    tdGmb.appendChild(gmbWrap);
+
+    // 6. Contacto comercial
+    const tdContact = document.createElement("td");
+    tdContact.dataset.label = "Contacto";
+    const cWrap = document.createElement("div");
+    cWrap.className = "rr-contact-cell";
+    if (contact) {
+      const nameBtn = document.createElement("button");
+      nameBtn.type = "button";
+      nameBtn.className = "rr-contact__name";
+      nameBtn.dataset.rrOpen = item.id;
+      nameBtn.textContent = contact.name + (extraContacts ? ` +${extraContacts}` : "");
+      cWrap.appendChild(nameBtn);
+
+      const wa = ContactModule.waLink(contact.phone, contact.name);
+      if (wa) {
+        const waLink = document.createElement("a");
+        waLink.className = "rr-wa-btn";
+        waLink.href = wa;
+        waLink.target = "_blank";
+        waLink.rel = "noopener";
+        waLink.textContent = "WA";
+        waLink.title = `Abrir WhatsApp con ${contact.name}`;
+        cWrap.appendChild(waLink);
+      }
+    } else {
+      const addContact = document.createElement("button");
+      addContact.type = "button";
+      addContact.className = "rr-muted-btn";
+      addContact.dataset.rrOpen = item.id;
+      addContact.textContent = "+ Contacto";
+      cWrap.appendChild(addContact);
+    }
+    tdContact.appendChild(cWrap);
+
+    // 7. Tareas pendientes (1 clic en la principal)
+    const tdTasks = document.createElement("td");
+    tdTasks.dataset.label = "Tareas";
+    const tWrap = document.createElement("div");
+    tWrap.className = "rr-task-cell";
+    if (openTasks.length) {
+      const first = openTasks[0];
+      const doneBtn = document.createElement("button");
+      doneBtn.type = "button";
+      doneBtn.className = "rr-task-quick";
+      doneBtn.dataset.rrTaskDone = `${item.id}::${first.id}`;
+      doneBtn.title = `Completar: ${first.title}`;
+      doneBtn.textContent = `○ ${first.title}`;
+      tWrap.appendChild(doneBtn);
+
+      if (openTasks.length > 1) {
+        const moreBtn = document.createElement("button");
+        moreBtn.type = "button";
+        moreBtn.className = "rr-mini-link";
+        moreBtn.dataset.rrOpen = item.id;
+        moreBtn.textContent = `+${openTasks.length - 1}`;
+        tWrap.appendChild(moreBtn);
+      }
+    } else {
+      const addTask = document.createElement("button");
+      addTask.type = "button";
+      addTask.className = "rr-muted-btn";
+      addTask.dataset.rrOpen = item.id;
+      addTask.textContent = "+ Tarea";
+      tWrap.appendChild(addTask);
+    }
+    tdTasks.appendChild(tWrap);
+
+    tr.append(tdPrio, tdAsset, tdStage, tdFlow, tdGmb, tdContact, tdTasks);
+    return tr;
+  }
+
+  handleRrBoardClick(e) {
+    const prio = e.target.closest("[data-rr-prio]");
+    if (prio) {
+      this.cycleRrPriority(prio.dataset.rrPrio);
+      return;
+    }
+    const flow = e.target.closest("[data-rr-flow]");
+    if (flow) {
+      this.toggleRrFlow(flow.dataset.rrFlow);
+      return;
+    }
+    const rev = e.target.closest("[data-rr-review]");
+    if (rev) {
+      this.markRrReviewed(rev.dataset.rrReview);
+      return;
+    }
+    const gmb = e.target.closest("[data-rr-gmb]");
+    if (gmb) {
+      this.cycleRrGmb(gmb.dataset.rrGmb);
+      return;
+    }
+    const taskDone = e.target.closest("[data-rr-task-done]");
+    if (taskDone) {
+      const [itemId, taskId] = taskDone.dataset.rrTaskDone.split("::");
+      this.toggleRrTask(itemId, taskId);
+      return;
+    }
+    const seoBtn = e.target.closest("[data-rr-seo]");
+    if (seoBtn) {
+      this.selectSeoHost(seoBtn.dataset.rrSeo);
+      this.setModule("seo");
+      return;
+    }
+    const open = e.target.closest("[data-rr-open]");
+    if (open) {
+      this.openRrDrawer(open.dataset.rrOpen);
+    }
+  }
+
+  async saveRrChange(item, prevSnapshot, toastText) {
+    try {
+      await this.persistState();
+      this.renderRankRent();
+      if (this.editingRrId === item.id && this.dom.rrDrawer && !this.dom.rrDrawer.hidden) {
+        this.renderRrDrawer();
+      }
+      if (toastText) this.showToast(toastText);
+    } catch {
+      Object.assign(item, prevSnapshot);
+      this.renderRankRent();
+    }
+  }
+
+  async cycleRrPriority(id) {
+    const item = this.rankRent.find((x) => x.id === id);
+    if (!item) return;
+    const prev = { ...item };
+    item.priority = RankRentModule.cyclePriority(item.priority);
+    const label = RankRentModule.PRIORITIES[item.priority]?.label || "Media";
+    await this.saveRrChange(item, prev, `Prioridad: ${label}`);
+  }
+
+  async toggleRrFlow(id) {
+    const item = this.rankRent.find((x) => x.id === id);
+    if (!item) return;
+    const prev = { ...item };
+    item.flowOk = !item.flowOk;
+    if (item.flowOk && !item.lastReviewedAt) {
+      item.lastReviewedAt = BillingModule.toISODate(new Date());
+    }
+    await this.saveRrChange(item, prev, item.flowOk ? "Marcada con buen flujo" : "Flujo desmarcado");
+  }
+
+  async markRrReviewed(id) {
+    const item = this.rankRent.find((x) => x.id === id);
+    if (!item) return;
+    const prev = { ...item };
+    item.lastReviewedAt = BillingModule.toISODate(new Date());
+    const cycle = item.reviewCycleDays || 45;
+    await this.saveRrChange(item, prev, `Revisada hoy · próximo aviso en ${cycle}d`);
+  }
+
+  async cycleRrGmb(id) {
+    const item = this.rankRent.find((x) => x.id === id);
+    if (!item) return;
+    const prev = { ...item };
+    item.gmbStatus = RankRentModule.cycleGmb(item.gmbStatus);
+    const label = RankRentModule.GMB_STATES[item.gmbStatus]?.label || item.gmbStatus;
+    await this.saveRrChange(item, prev, `GMB: ${label}`);
+  }
+
+  async toggleRrTask(itemId, taskId) {
+    const item = this.rankRent.find((x) => x.id === itemId);
+    if (!item) return;
+    const task = (item.tasks || []).find((t) => t.id === taskId);
+    if (!task) return;
+    const prevDone = task.done;
+    task.done = !task.done;
+    try {
+      await this.persistState();
+      this.renderRankRent();
+      if (this.editingRrId === itemId && this.dom.rrDrawer && !this.dom.rrDrawer.hidden) {
+        this.renderRrDrawer();
+      }
+      if (task.done) this.showToast("Tarea completada");
+    } catch {
+      task.done = prevDone;
+      this.renderRankRent();
+    }
+  }
+
+  openRrDrawer(id) {
+    if (!this.dom.rrDrawer) return;
+    this.editingRrId = id || null;
+    this.renderRrDrawer();
+    this.openDrawer(this.dom.rrDrawer, this.dom.rrDrawerBackdrop);
+    (id ? this.dom.rrTaskInput : this.dom.rrTitle)?.focus();
+  }
+
+  closeRrDrawer() {
+    if (!this.dom.rrDrawer || (this.dom.rrDrawer.hidden && !this.editingRrId)) return;
+    this.closeDrawer(this.dom.rrDrawer, this.dom.rrDrawerBackdrop);
+    this.editingRrId = null;
+  }
+
+  renderRrDrawer() {
+    const item = this.editingRrId ? this.rankRent.find((x) => x.id === this.editingRrId) : null;
+    const isNew = !item;
+
+    if (this.dom.rrDrawerCode) {
+      this.dom.rrDrawerCode.textContent = isNew ? "Nuevo activo" : (item.code || "Rank & Rent");
+    }
+    if (this.dom.rrDrawerTitle) {
+      this.dom.rrDrawerTitle.textContent = isNew ? "Agregar web o próximo proyecto" : item.title;
+    }
+    if (this.dom.rrDrawerMeta) {
+      this.dom.rrDrawerMeta.textContent = isNew
+        ? "Completa lo mínimo necesario y guarda."
+        : [RankRentModule.hostOf(item), item.niche, item.city].filter(Boolean).join(" · ") || "Sin dominio aún";
+    }
+
+    const host = item ? RankRentModule.hostOf(item) : "";
+    if (this.dom.btnRrDrawerSeo) {
+      this.dom.btnRrDrawerSeo.hidden = !host;
+    }
+    if (this.dom.rrDrawerQuick) this.dom.rrDrawerQuick.hidden = isNew;
+    if (this.dom.rrTasksSection) this.dom.rrTasksSection.hidden = isNew;
+    if (this.dom.rrContactsSection) this.dom.rrContactsSection.hidden = isNew;
+    if (this.dom.btnRrDelete) this.dom.btnRrDelete.hidden = isNew;
+    if (this.dom.btnRrSave) this.dom.btnRrSave.textContent = isNew ? "Crear activo" : "Guardar cambios";
+
+    if (item) {
+      const prioInfo = RankRentModule.PRIORITIES[item.priority] || RankRentModule.PRIORITIES[2];
+      const gmb = this.effectiveRrGmb(item);
+      const gmbInfo = RankRentModule.GMB_STATES[gmb.status] || RankRentModule.GMB_STATES.none;
+      const rev = RankRentModule.reviewInfo(item);
+
+      if (this.dom.btnRrQuickFlow) {
+        this.dom.btnRrQuickFlow.textContent = item.flowOk ? "✓ Buen flujo" : "○ Sin flujo";
+        this.dom.btnRrQuickFlow.classList.toggle("is-on", item.flowOk);
+      }
+      if (this.dom.btnRrQuickReview) {
+        this.dom.btnRrQuickReview.textContent = `Revisado hoy (${rev.short})`;
+        this.dom.btnRrQuickReview.classList.toggle("is-warn", rev.overdue);
+      }
+      if (this.dom.btnRrQuickGmb) {
+        this.dom.btnRrQuickGmb.textContent = `GMB: ${gmbInfo.label}`;
+        this.dom.btnRrQuickGmb.classList.toggle("is-on", gmb.status === "active");
+      }
+      if (this.dom.btnRrQuickPrio) {
+        this.dom.btnRrQuickPrio.textContent = `Prio ${prioInfo.short} (${prioInfo.label})`;
+      }
+
+      this.#renderRrDrawerTasks(item);
+      this.#renderRrDrawerContacts(item);
+    }
+
+    this.dom.rrIdField.value = item?.id || "";
+    this.dom.rrTitle.value = item?.title || "";
+    this.dom.rrSiteUrl.value = item?.siteUrl || "";
+    this.dom.rrNiche.value = item?.niche || "";
+    this.dom.rrCity.value = item?.city || "";
+    this.dom.rrStage.value = item?.stage || "available";
+    this.dom.rrPriority.value = String(item?.priority || 2);
+    this.dom.rrMonthlyCLP.value = item?.monthlyCLP ? String(item.monthlyCLP) : "";
+    this.dom.rrBillingDay.value = item?.billingDay ? String(item.billingDay) : "";
+    this.dom.rrGmbStatus.value = item?.gmbStatus || "none";
+    this.dom.rrCycleDays.value = String(item?.reviewCycleDays || 45);
+    this.dom.rrLastReviewedAt.value = item?.lastReviewedAt || "";
+    this.dom.rrTrialEndsAt.value = item?.trialEndsAt || "";
+    this.dom.rrGmbUrl.value = item?.gmbUrl || "";
+    this.dom.rrFlowOk.checked = Boolean(item?.flowOk);
+    this.dom.rrNotes.value = item?.notes || "";
+  }
+
+  #renderRrDrawerTasks(item) {
+    const list = this.dom.rrTaskList;
+    if (!list) return;
+    const tasks = [...(item.tasks || [])].sort((a, b) => Number(a.done) - Number(b.done));
+    const openCount = tasks.filter((t) => !t.done).length;
+    if (this.dom.rrTaskCount) {
+      this.dom.rrTaskCount.textContent = `${openCount} abierta${openCount === 1 ? "" : "s"}`;
+    }
+    if (this.dom.rrTaskEmpty) this.dom.rrTaskEmpty.hidden = tasks.length > 0;
+    list.innerHTML = "";
+    tasks.forEach((task) => {
+      const li = document.createElement("li");
+      li.className = `rr-task-item${task.done ? " is-done" : ""}`;
+
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "rr-task-item__toggle";
+      toggle.dataset.rrDrawerTaskToggle = task.id;
+      toggle.textContent = task.done ? "✓" : "";
+      toggle.setAttribute("aria-label", task.done ? "Reabrir tarea" : "Completar tarea");
+
+      const title = document.createElement("span");
+      title.className = "rr-task-item__title";
+      title.textContent = task.title;
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "rr-item-del";
+      del.dataset.rrDrawerTaskDel = task.id;
+      del.setAttribute("aria-label", "Eliminar tarea");
+      del.textContent = "✕";
+
+      li.append(toggle, title, del);
+      list.appendChild(li);
+    });
+  }
+
+  #renderRrDrawerContacts(item) {
+    const list = this.dom.rrContactList;
+    if (!list) return;
+    const contacts = item.contacts || [];
+    if (this.dom.rrContactCount) {
+      this.dom.rrContactCount.textContent = String(contacts.length);
+    }
+    if (this.dom.rrContactEmpty) this.dom.rrContactEmpty.hidden = contacts.length > 0;
+    list.innerHTML = "";
+    contacts.forEach((contact) => {
+      const li = document.createElement("li");
+      li.className = "rr-contact-item";
+
+      const info = document.createElement("div");
+      info.className = "rr-contact-item__info";
+      const top = document.createElement("div");
+      top.className = "rr-contact-item__top";
+      const strong = document.createElement("strong");
+      strong.textContent = contact.name;
+      const role = document.createElement("span");
+      role.className = `rr-role rr-role--${contact.role || "lead"}`;
+      role.textContent = RankRentModule.CONTACT_ROLES[contact.role] || "Interesado";
+      top.append(strong, role);
+      info.appendChild(top);
+
+      const metaBits = [contact.phone, contact.note].filter(Boolean).join(" · ");
+      if (metaBits) {
+        const meta = document.createElement("small");
+        meta.textContent = metaBits;
+        info.appendChild(meta);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "rr-contact-item__actions";
+      const wa = ContactModule.waLink(contact.phone, contact.name);
+      if (wa) {
+        const waBtn = document.createElement("a");
+        waBtn.className = "rr-wa-btn";
+        waBtn.href = wa;
+        waBtn.target = "_blank";
+        waBtn.rel = "noopener";
+        waBtn.textContent = "WhatsApp";
+        actions.appendChild(waBtn);
+      }
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "rr-item-del";
+      del.dataset.rrContactDel = contact.id;
+      del.setAttribute("aria-label", "Eliminar contacto");
+      del.textContent = "✕";
+      actions.appendChild(del);
+
+      li.append(info, actions);
+      list.appendChild(li);
+    });
+  }
+
+  async handleRrTaskAdd(e) {
+    e.preventDefault();
+    const item = this.rankRent.find((x) => x.id === this.editingRrId);
+    if (!item) return;
+    const title = this.dom.rrTaskInput.value.trim();
+    if (!title) return;
+    const prev = [...(item.tasks || [])];
+    item.tasks = [
+      ...prev,
+      { id: `t-${Date.now().toString(36)}`, title, done: false, createdAt: Date.now() },
+    ];
+    this.dom.rrTaskInput.value = "";
+    try {
+      await this.persistState();
+      this.renderRankRent();
+      this.renderRrDrawer();
+    } catch {
+      item.tasks = prev;
+    }
+  }
+
+  async handleRrTaskClick(e) {
+    const item = this.rankRent.find((x) => x.id === this.editingRrId);
+    if (!item) return;
+    const toggle = e.target.closest("[data-rr-drawer-task-toggle]");
+    if (toggle) {
+      await this.toggleRrTask(item.id, toggle.dataset.rrDrawerTaskToggle);
+      return;
+    }
+    const del = e.target.closest("[data-rr-drawer-task-del]");
+    if (del) {
+      const prev = [...(item.tasks || [])];
+      item.tasks = prev.filter((t) => t.id !== del.dataset.rrDrawerTaskDel);
+      try {
+        await this.persistState();
+        this.renderRankRent();
+        this.renderRrDrawer();
+      } catch {
+        item.tasks = prev;
+      }
+    }
+  }
+
+  async handleRrContactAdd(e) {
+    e.preventDefault();
+    const item = this.rankRent.find((x) => x.id === this.editingRrId);
+    if (!item) return;
+    const name = this.dom.rrContactName.value.trim();
+    const phone = this.dom.rrContactPhone.value.trim();
+    if (!name && !phone) return;
+    const prev = [...(item.contacts || [])];
+    item.contacts = [
+      ...prev,
+      {
+        id: `c-${Date.now().toString(36)}`,
+        name: name || phone,
+        phone,
+        role: this.dom.rrContactRole.value || "lead",
+        note: this.dom.rrContactNote.value.trim(),
+      },
+    ];
+    this.dom.rrContactName.value = "";
+    this.dom.rrContactPhone.value = "";
+    this.dom.rrContactNote.value = "";
+    try {
+      await this.persistState();
+      this.renderRankRent();
+      this.renderRrDrawer();
+      this.showToast("Contacto agregado");
+    } catch {
+      item.contacts = prev;
+    }
+  }
+
+  async handleRrContactClick(e) {
+    const item = this.rankRent.find((x) => x.id === this.editingRrId);
+    if (!item) return;
+    const del = e.target.closest("[data-rr-contact-del]");
+    if (!del) return;
+    const prev = [...(item.contacts || [])];
+    item.contacts = prev.filter((c) => c.id !== del.dataset.rrContactDel);
+    try {
+      await this.persistState();
+      this.renderRankRent();
+      this.renderRrDrawer();
+    } catch {
+      item.contacts = prev;
+    }
+  }
+
+  async handleRrFormSubmit(e) {
+    e.preventDefault();
+    const existing = this.editingRrId ? this.rankRent.find((x) => x.id === this.editingRrId) : null;
+    const rawUrl = this.dom.rrSiteUrl.value.trim();
+    const normalizedUrl = rawUrl && !rawUrl.includes("://") ? `https://${rawUrl}` : rawUrl;
+    const title = this.dom.rrTitle.value.trim() || GscModule.hostOf(normalizedUrl) || "Proyecto";
+    const flowOk = Boolean(this.dom.rrFlowOk.checked);
+    let lastReviewedAt = this.dom.rrLastReviewedAt.value;
+    if (flowOk && !lastReviewedAt && (!existing || !existing.flowOk)) {
+      lastReviewedAt = BillingModule.toISODate(new Date());
+    }
+
+    const payload = {
+      id: existing?.id || `rr-${Date.now().toString(36)}`,
+      code: existing?.code || RankRentModule.nextCode(this.rankRent),
+      title,
+      siteUrl: normalizedUrl,
+      niche: this.dom.rrNiche.value.trim(),
+      city: this.dom.rrCity.value.trim(),
+      stage: this.dom.rrStage.value || "available",
+      priority: Number(this.dom.rrPriority.value) || 2,
+      monthlyCLP: Math.max(0, Number(this.dom.rrMonthlyCLP.value) || 0),
+      billingDay: Math.max(0, Math.min(31, Number(this.dom.rrBillingDay.value) || 0)),
+      gmbStatus: this.dom.rrGmbStatus.value || "none",
+      reviewCycleDays: Math.max(7, Math.min(180, Number(this.dom.rrCycleDays.value) || 45)),
+      lastReviewedAt,
+      trialEndsAt: this.dom.rrTrialEndsAt.value || "",
+      gmbUrl: this.dom.rrGmbUrl.value.trim(),
+      flowOk,
+      notes: this.dom.rrNotes.value.trim(),
+      contacts: existing?.contacts || [],
+      tasks: existing?.tasks || [],
+      createdAt: existing?.createdAt || Date.now(),
+    };
+
+    const prevList = [...this.rankRent];
+    if (existing) {
+      this.rankRent = this.rankRent.map((x) => (x.id === existing.id ? payload : x));
+    } else {
+      this.rankRent = [payload, ...this.rankRent];
+      this.editingRrId = payload.id;
+    }
+
+    try {
+      await this.persistState();
+      this.renderAll();
+      this.warmRankRentGbp();
+      if (existing) {
+        this.closeRrDrawer();
+        this.showToast("Activo actualizado");
+      } else {
+        this.renderRrDrawer();
+        this.showToast("Activo creado · ya puedes agregar tareas o contactos");
+      }
+    } catch {
+      this.rankRent = prevList;
+    }
+  }
+
+  async deleteRrItem(id) {
+    const item = this.rankRent.find((x) => x.id === id);
+    if (!item || !window.confirm(`¿Eliminar "${item.title}" de Rank & Rent?`)) return;
+    const prev = [...this.rankRent];
+    this.rankRent = this.rankRent.filter((x) => x.id !== id);
+    try {
+      await this.persistState();
+      this.closeRrDrawer();
+      this.renderAll();
+      this.showToast("Activo eliminado");
+    } catch {
+      this.rankRent = prev;
+    }
   }
 
   static getInitials(name) {

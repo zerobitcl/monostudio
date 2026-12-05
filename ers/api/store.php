@@ -45,6 +45,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'ignoredHosts' => array_key_exists('ignoredHosts', $input)
             ? ersSanitizeIgnoredHosts($input['ignoredHosts'])
             : $prev['ignoredHosts'],
+        'rankRent' => array_key_exists('rankRent', $input)
+            ? ersSanitizeRankRent($input['rankRent'])
+            : ($prev['rankRent'] ?? []),
     ];
 
     if (!ersWriteStore($store, $dataFile)) {
