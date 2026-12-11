@@ -1,5 +1,6 @@
 {
   "apiKey": "PEGAR_API_KEY_DE_GOOGLE_AI_STUDIO",
   "model": "gemini-3.8-flash",
+  "proModel": "gemini-4-carbon",
   "thinkingLevel": "medium"
 }

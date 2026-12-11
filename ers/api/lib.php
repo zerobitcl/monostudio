@@ -368,6 +368,9 @@ function ersSanitizeRankRent($items): array
             'code' => ersClip(trim((string) ($row['code'] ?? '')), 16),
             'title' => ersClip($title !== '' ? $title : $siteUrl, 80),
             'siteUrl' => $siteUrl,
+            // Vínculo espejo con Clientes: el cliente sigue cobrándose allí, la operación vive en Rank & Rent.
+            'clientId' => ersClip(trim((string) ($row['clientId'] ?? '')), 64),
+            'githubRepo' => ersClip(trim((string) ($row['githubRepo'] ?? '')), 140),
             'niche' => ersClip(trim((string) ($row['niche'] ?? '')), 40),
             'city' => ersClip(trim((string) ($row['city'] ?? '')), 60),
             'stage' => $stage,
@@ -1948,6 +1951,24 @@ function ersLoadGeminiConfig(): array
     ];
 }
 
+const ERS_GEMINI_PRO_MODEL = 'gemini-4-carbon';
+
+/**
+ * Config del modelo avanzado (Prompt de Oro, informes, radiografía).
+ * Misma apiKey que el modelo liviano; `proModel` en gemini.json permite cambiarlo.
+ */
+function ersLoadGeminiProConfig(): array
+{
+    $cfg = ersLoadGeminiConfig();
+    $raw = is_file(ersDataDir() . '/gemini.json') ? file_get_contents(ersDataDir() . '/gemini.json') : '';
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    $model = is_array($data) ? trim((string) ($data['proModel'] ?? $data['pro_model'] ?? '')) : '';
+    $cfg['model'] = ersNormalizeGeminiModel($model !== '' ? $model : ERS_GEMINI_PRO_MODEL);
+    // Gemini 4 no soporta minimal/xhigh; "high" es el techo útil.
+    $cfg['thinkingLevel'] = 'high';
+    return $cfg;
+}
+
 /**
  * thinkingConfig según la familia del modelo.
  * Gemini 3 usa thinkingLevel. Gemini 2.5 usa thinkingBudget.
@@ -1961,7 +1982,7 @@ function ersGeminiThinkingConfig(?array $cfg = null, ?string $level = null): arr
         $value = ERS_GEMINI_DEFAULT_THINKING;
     }
     $model = strtolower((string) ($cfg['model'] ?? ''));
-    if (preg_match('/gemini-3(?:[.\-]|$)/', $model)) {
+    if (preg_match('/gemini-[34](?:[.\-]|$)/', $model)) {
         return ['thinkingConfig' => ['thinkingLevel' => $value]];
     }
     if (str_contains($model, '2.5') || str_contains($model, '2-5')) {
@@ -2113,6 +2134,26 @@ function ersSeoRadarHosts(array $store): array
                 'alias' => $index > 0,
             ];
         }
+    }
+    foreach ($store['rankRent'] ?? [] as $item) {
+        $raw = trim((string) ($item['siteUrl'] ?? ''));
+        if ($raw === '') {
+            continue;
+        }
+        $host = (string) parse_url(str_contains($raw, '://') ? $raw : 'https://' . $raw, PHP_URL_HOST);
+        $host = strtolower(preg_replace('/^www\./i', '', $host) ?? $host);
+        if (function_exists('gscSanitizeHost')) {
+            $host = gscSanitizeHost($host);
+        }
+        if ($host === '' || isset($hosts[$host])) {
+            continue;
+        }
+        $hosts[$host] = [
+            'host' => $host,
+            'clientId' => '',
+            'name' => (string) ($item['title'] ?? $host),
+            'alias' => false,
+        ];
     }
     return array_values($hosts);
 }
@@ -2364,6 +2405,46 @@ function ersRunSeoRadar(array &$store, array &$existingRefs, string $today, int 
     return ['ok' => true, 'scanned' => $scanned, 'created' => $made, 'notes' => $notes];
 }
 
+/**
+ * Salud 1–5 estrellas, determinista. Espejo de SeoStars.compute() en app.js.
+ * 5 = andando bien, no tocar. Sin datos => 0 (sin calificar).
+ *
+ * @param array<string,mixed> $m clicks, deltaClicks, critical, notIndexed, potentialClicks, clickLoss, mapsDown
+ * @return array{stars:int, label:string, advice:string, doNotTouch:bool}
+ */
+function ersComputeSeoStars(array $m): array
+{
+    if (empty($m['available'])) {
+        return ['stars' => 0, 'label' => 'Sin calificar', 'advice' => 'Sincronizá el sitio', 'doNotTouch' => false];
+    }
+    $clicks = (int) ($m['clicks'] ?? 0);
+    $delta = (int) ($m['deltaClicks'] ?? 0);
+    $critical = (int) ($m['critical'] ?? 0);
+    $notIndexed = (int) ($m['notIndexed'] ?? 0);
+    $potential = (int) ($m['potentialClicks'] ?? 0);
+    $mapsDown = !empty($m['mapsDown']);
+    $dropPct = $clicks > 0 && $delta < 0 ? abs($delta) / max(1, $clicks - $delta) : 0;
+
+    $stars = 5;
+    if ($critical >= 3 || $dropPct >= 0.35 || $mapsDown) {
+        $stars = 1;
+    } elseif ($critical >= 1 || $dropPct >= 0.15 || $notIndexed >= 5) {
+        $stars = 2;
+    } elseif ($potential >= max(15, (int) round($clicks * 0.25)) || $dropPct > 0 || $notIndexed > 0) {
+        $stars = 3;
+    } elseif ($potential > 0) {
+        $stars = 4;
+    }
+    $copy = [
+        1 => ['Intervención urgente', 'Corregir ya'],
+        2 => ['Atención prioritaria', 'Correr Prompt de Oro'],
+        3 => ['Oportunidad abierta', 'Prompt de Oro con foco'],
+        4 => ['Sólida', 'Pulido puntual'],
+        5 => ['Andando bien', 'Mejor no tocar'],
+    ];
+    return ['stars' => $stars, 'label' => $copy[$stars][0], 'advice' => $copy[$stars][1], 'doNotTouch' => $stars === 5];
+}
+
 /** Ranking de solo lectura para el panel. No llama a Google. */
 function ersSeoOpportunityRank(): array
 {
@@ -2474,6 +2555,15 @@ function ersSeoOpportunityRank(): array
             'mapsLinked' => !empty($gbp['linked']) || !empty($gbp['ok']),
             'keyEvents' => (int) ($ga['current']['keyEvents'] ?? 0),
             'reason' => implode(' · ', $reason),
+            'health' => ersComputeSeoStars([
+                'available' => true,
+                'clicks' => (int) ($totals['clicks'] ?? 0),
+                'deltaClicks' => (int) ($totalsDelta['clicks'] ?? 0),
+                'critical' => $critical,
+                'notIndexed' => (int) ($gsc['inventory']['notIndexed'] ?? 0),
+                'potentialClicks' => $potential,
+                'mapsDown' => $maps >= 20,
+            ]),
         ];
     }
     usort($rows, static function ($a, $b) {
@@ -2481,7 +2571,8 @@ function ersSeoOpportunityRank(): array
     });
     return [
         'ok' => true,
-        'sites' => array_slice($rows, 0, 12),
+        // Todos los sitios: el front pinta estrellas por host, no solo del top 12.
+        'sites' => $rows,
         'kpis' => ersSeoBoard($rows),
     ];
 }

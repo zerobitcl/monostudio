@@ -34,9 +34,9 @@ const SEO_AUDIT_DOM_BUDGET = 42;
 const SEO_AUDIT_DOM_TTL = 604800; // 7 días: re-scrape si el HTML cambió de firma
 const SEO_AUDIT_REPO_TTL = 21600; // 6 h
 const SEO_AUDIT_REPO_BYTES = 110000;
-const SEO_AUDIT_AI_TIMEOUT = 90;
+const SEO_AUDIT_AI_TIMEOUT = 135;
 const SEO_AUDIT_VERSION = '2026.11.21-tuning';
-const SEO_AUDIT_PLAN_SCHEMA = '2026.11.30-director-3capas';
+const SEO_AUDIT_PLAN_SCHEMA = '2026.12.11-carbon-unificado';
 
 if ($seoAuditStandalone) {
     header('X-Content-Type-Options: nosniff');
@@ -1325,6 +1325,15 @@ function seoAuditCursorSchema(): array
 
     return $obj([
         'diagnostico_ejecutivo' => $str,
+        'veredicto' => $enum(['intervenir', 'mantener']),
+        'lectura_keywords' => [
+            'type' => 'array',
+            'items' => $obj([
+                'query' => $str,
+                'tipo' => $enum(['proteger', 'optimizar', 'crear', 'consolidar', 'vigilar']),
+                'lectura' => $str,
+            ]),
+        ],
         'top_acciones' => [
             'type' => 'array',
             'items' => $obj([
@@ -2515,13 +2524,36 @@ function seoAuditUnifiedContext(array $dossier): array
                 'posicion' => round((float) ($qRow['position'] ?? 0), 1),
                 'clics_potenciales' => (int) ($qRow['gain'] ?? $qRow['ctrGain'] ?? 0),
             ];
-            if (count($opp) >= 8) {
+            if (count($opp) >= 14) {
                 break;
             }
         }
 
+        // Lectura de keywords determinista: reemplaza al botón "Keywords IA" separado.
+        $slimQ = static function (array $rows, int $max): array {
+            $out = [];
+            foreach (array_slice($rows, 0, $max) as $r) {
+                if (!is_array($r) || trim((string) ($r['q'] ?? '')) === '') {
+                    continue;
+                }
+                $out[] = [
+                    'query' => (string) $r['q'],
+                    'clics' => (int) ($r['clicks'] ?? 0),
+                    'impresiones' => (int) ($r['impressions'] ?? 0),
+                    'posicion' => round((float) ($r['position'] ?? 0), 1),
+                    'delta_clics' => (int) ($r['dClicks'] ?? 0),
+                    'delta_impresiones' => (int) ($r['dImpr'] ?? 0),
+                    'nueva' => !empty($r['isNew']),
+                ];
+            }
+            return $out;
+        };
+        $kwSummary = is_array($kw['summary'] ?? null) ? $kw['summary'] : [];
+        $kwRising = $slimQ($buckets['rising'] ?? [], 8);
+        $kwFalling = $slimQ($buckets['falling'] ?? [], 8);
+
         $topQueries = [];
-        foreach (array_slice($buckets['top'] ?? [], 0, 6) as $qRow) {
+        foreach (array_slice($buckets['top'] ?? [], 0, 12) as $qRow) {
             if (!is_array($qRow)) {
                 continue;
             }
@@ -2603,6 +2635,14 @@ function seoAuditUnifiedContext(array $dossier): array
                 ],
             ],
             'top_queries' => $topQueries,
+            'resumen_keywords' => [
+                'queries_visibles' => (int) ($kwSummary['queries'] ?? 0),
+                'clics_recuperables_estimados' => (int) ($kwSummary['potentialClicks'] ?? 0),
+                'clics_en_queries_anonimizadas' => $kwSummary['hiddenClicks'] ?? null,
+                'porcentaje_clics_marca' => round(((float) ($kwSummary['brandShare'] ?? 0)) * 100),
+            ],
+            'queries_en_alza' => $kwRising,
+            'queries_cayendo' => $kwFalling,
             'oportunidades_4_20_bajo_ctr' => $opp,
             'canibalizacion' => $cannibal,
             'paginas_caida_fuerte' => $drops,
@@ -3219,7 +3259,8 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, s
         return $unchanged;
     }
 
-    $cfg = ersLoadGeminiConfig();
+    // Modelo avanzado: el Prompt de Oro es el entregable principal, no se escatima razonamiento.
+    $cfg = ersLoadGeminiProConfig();
     if ($cfg['apiKey'] === '') {
         throw new RuntimeException('Falta configurar Gemini (ers/data/gemini.json).');
     }
@@ -3238,7 +3279,8 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, s
         throw new RuntimeException('Todavía no hay HTML scrapeado. Pulsá “Sincronizar sitio” o “Releer HTML” al menos una vez.');
     }
 
-    // Los buckets deterministas entran directo. La lectura IA de keywords queda fuera de este plan.
+    // Los buckets de keywords (striking, CTR, alza, caída, canibalización) viajan en el contexto unificado:
+    // un solo botón alimenta todo, sin una segunda corrida de "Keywords IA".
     $kwNote = '';
     $kw = is_array($dossier['keywords'] ?? null) ? $dossier['keywords'] : [];
     $serpStamp = seoAuditSerpStamp($dataDir, $host);
@@ -3285,6 +3327,26 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, s
     $pageCards = dossierBuildPageCards($dossier, $findings, $kw, 12);
     $paths = seoAuditRelevantPaths($repo, $sprint, $pageCards);
     $unifiedContext = seoAuditUnifiedContext($dossier);
+    $critCount = 0;
+    foreach ($allFindings as $f) {
+        if (is_array($f) && (int) ($f['severity'] ?? 0) >= 3) {
+            $critCount++;
+        }
+    }
+    $health = ersComputeSeoStars([
+        'available' => !empty($dossier['sources']['gsc']),
+        'clicks' => (int) ($search['clicks'] ?? 0),
+        'deltaClicks' => (int) ($search['clicksDelta'] ?? 0),
+        'critical' => $critCount,
+        'notIndexed' => (int) ($dossier['inventory']['notIndexed'] ?? 0),
+        'potentialClicks' => (int) ($kw['summary']['potentialClicks'] ?? 0),
+        'mapsDown' => (($dossier['gbp']['businessStatus'] ?? 'OPERATIONAL') !== 'OPERATIONAL' && !empty($dossier['gbp']['ok'])),
+    ]);
+    $unifiedContext['salud_actual'] = [
+        'estrellas_1_a_5' => $health['stars'],
+        'lectura' => $health['label'] . ' · ' . $health['advice'],
+        'alertas_criticas' => $critCount,
+    ];
     $unifiedJson = json_encode($unifiedContext, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
     $repoExcerpt = ersClip(seoAuditRepoExcerpt($repo, $sprint, $pageCards), 14000);
 
@@ -3322,11 +3384,11 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, s
 
     $focusDirective = match ($focus) {
         'seo' => "\n\n### MODO ACTIVO: SOLO TRÁFICO ORGÁNICO (SEO + IA/GEO)\n"
-            . "- Concentrá el 100% de las 5–7 acciones en **maximizar clics desde Google Search y citas en IA (AI Overview / ChatGPT / Perplexity)**.\n"
+            . "- Concentrá el 100% de las acciones en **maximizar clics desde Google Search y citas en IA (AI Overview / ChatGPT / Perplexity)**.\n"
             . "- Priorizá: indexación de URLs públicas bloqueadas, `sitemap.xml`, `robots.txt` + `llms.txt`, reescritura de `<title>`/`<meta description>` para posiciones 4–20 y CTR bajo, bloques *answer-first* (40–60 palabras bajo `<h2>`), tablas comparativas HTML reales vs Top 3 de DataForSEO, `FAQPage` con las preguntas textuales de *People Also Ask*, grafo JSON-LD con `@id` y Core Web Vitals móviles.\n"
             . "- No gastes cupos en rediseños visuales puramente estéticos o botones de WhatsApp salvo que afecten velocidad o indexación.",
         'cro' => "\n\n### MODO ACTIVO: CONVERSIÓN Y CLIENTES (CRO)\n"
-            . "- Concentrá el 100% de las 5–7 acciones en **convertir las visitas actuales en leads reales (WhatsApp, llamadas, formularios)**.\n"
+            . "- Concentrá el 100% de las acciones en **convertir las visitas actuales en leads reales (WhatsApp, llamadas, formularios)**.\n"
             . "- Priorizá: rediseño del Hero *above-the-fold* en móvil (390px) con propuesta de valor clara y CTAs de WhatsApp/llamada visibles sin scroll, barra sticky móvil de contacto rápido, reducción de fricción en formularios, prueba social verificable usando calificación y reseñas reales de Google Maps (SOLO si `google_maps` está conectado), comparativas de servicio/precio o calculadoras ligeras en Vanilla JS, e instrumentación de eventos GA4 (`click_whatsapp`, `phone_click`, `generate_lead`) si faltan.\n"
             . "- Mantené intactas las keywords `PROTEGER` para no perder tráfico orgánico mientras subís la tasa de contacto.",
         default => "\n\n### MODO ACTIVO: INTEGRAL (TRÁFICO SEO/IA + CONVERSIÓN)\n"
@@ -3356,7 +3418,9 @@ Razoná conectando las 5 fuentes y clasificá cada acción en su capa exacta (`l
 
 ### FORMATO DE SALIDA JSON ESTRICTO
 - `diagnostico_ejecutivo`: Máximo 3 a 4 líneas claras, directas y sin jerga innecesaria (separadas por salto de línea `\n`). Debe concluir qué está pasando al cruzar tráfico + competencia + contactos con cifras reales y cuál es la jugada #1 de mayor retorno esta semana.
-- `top_acciones`: Entre **5 y 7 acciones** de alto valor por ciclo, ordenadas estrictamente por impacto en negocio (evitá micro-errores repetitivos). En cada acción:
+- `veredicto`: `"intervenir"` si hay evidencia real de mejora; `"mantener"` si el sitio ya rinde bien (`salud_actual.estrellas_1_a_5` = 5) y no hay fallos reales ni brechas claras. Con `"mantener"`, `top_acciones` puede ir vacío o con 1–2 micro-ajustes quirúrgicos; no toques H1, `<title>` ni URLs que ya posicionan en Top 3.
+- `lectura_keywords`: Hasta 10 lecturas de `gsc.top_queries`, `oportunidades_4_20_bajo_ctr`, `queries_en_alza`, `queries_cayendo` y `canibalizacion`. Cada una: `query` textual del JSON, `tipo` (`"proteger"` | `"optimizar"` | `"crear"` | `"consolidar"` | `"vigilar"`) y `lectura` (1 frase con la cifra real que la justifica). Solo queries que existan en el JSON.
+- `top_acciones`: De **0 a 6 acciones**, SOLO las que tengan evidencia cuantitativa real en el JSON (query, URL, métrica o línea de código citada). PROHIBIDO rellenar para completar un cupo, inventar búsquedas, métricas, FAQs sin respaldo o mejoras estéticas genéricas. Ordenadas por impacto en negocio. En cada acción:
   - `id`: ID exacto del hallazgo del sprint si resuelve uno, o un slug descriptivo corto (ej. `cro-hero-whatsapp`, `geo-comparativa-serp`, `landing-comuna`).
   - `titulo`: Título ejecutivo claro y directo.
   - `layer`: `"tecnica"` | `"competitiva"` | `"comercial"`.
@@ -3376,7 +3440,8 @@ TXT;
         'contents' => [['role' => 'user', 'parts' => [['text' => implode("\n", $parts)]]]],
         'generationConfig' => array_merge([
             'temperature' => 0.25,
-            'maxOutputTokens' => 14336,
+            // El tope cubre tokens de razonamiento + JSON; con thinking high menos de esto trunca la respuesta.
+            'maxOutputTokens' => 24576,
             'responseMimeType' => 'application/json',
             'responseSchema' => seoAuditCursorSchema(),
         ], ersGeminiThinkingConfig($cfg)),
@@ -3412,7 +3477,23 @@ TXT;
     }
 
     $plan = seoAuditSanitizePlan($raw, $sprint, $host, $urls, $repo['paths'] ?? []);
-    if ($plan['top_acciones'] === [] && $sprint !== []) {
+    $veredicto = ($raw['veredicto'] ?? '') === 'mantener' && $narrative === 'gemini' ? 'mantener' : 'intervenir';
+    $lecturaKw = [];
+    if ($narrative === 'gemini') {
+        $tipos = ['proteger', 'optimizar', 'crear', 'consolidar', 'vigilar'];
+        foreach (array_slice(is_array($raw['lectura_keywords'] ?? null) ? $raw['lectura_keywords'] : [], 0, 10) as $row) {
+            if (!is_array($row) || trim((string) ($row['query'] ?? '')) === '') {
+                continue;
+            }
+            $lecturaKw[] = [
+                'query' => ersClip(trim((string) $row['query']), 120),
+                'tipo' => in_array($row['tipo'] ?? '', $tipos, true) ? $row['tipo'] : 'vigilar',
+                'lectura' => ersClip(trim((string) ($row['lectura'] ?? '')), 240),
+            ];
+        }
+    }
+    // Si el modelo dictamina "mantener", respetamos acciones vacías: no se rellena con el fallback.
+    if ($plan['top_acciones'] === [] && $sprint !== [] && $veredicto !== 'mantener') {
         $plan = seoAuditSanitizePlan(seoAuditFallbackPlan($sprint, $dossier, $focus), $sprint, $host, $urls, $repo['paths'] ?? []);
         $narrative = 'fallback';
     }
@@ -3427,7 +3508,12 @@ TXT;
             }
         ));
     }
-    $insights['top_acciones'] = seoAuditEnsurePaaAction($insights['top_acciones'], seoAuditPaaQuestions($dossier));
+    if ($veredicto !== 'mantener') {
+        $insights['top_acciones'] = seoAuditEnsurePaaAction($insights['top_acciones'], seoAuditPaaQuestions($dossier));
+    }
+    $insights['veredicto'] = $veredicto;
+    $insights['lectura_keywords'] = $lecturaKw;
+    $insights['salud'] = $health;
     $insights['resumenSimple'] = (string) ($plan['diagnostico_ejecutivo'] ?? '');
     $insights['cambios'] = seoAuditAnnotateCambios(seoAuditLegacyCambios($insights['top_acciones'], $sprint), $dataDir, $host);
     $insights['decant'] = [];
@@ -3480,11 +3566,9 @@ TXT;
             'repo' => ($repo['slug'] ?? '') !== '',
             'repoSlug' => (string) ($repo['slug'] ?? ''),
             'keywords' => $kw !== [],
-            'keywordsAi' => false,
-            'keywordsAiNote' => $kwNote,
             'sources' => array_merge(
                 is_array($dossier['sources'] ?? null) ? $dossier['sources'] : [],
-                ['keywords' => $kw !== [], 'keywordsAi' => false]
+                ['keywords' => $kw !== []]
             ),
             'findingCounts' => findingsCounts($findings),
             'sprintCount' => count($sprint),
@@ -3778,9 +3862,7 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = '', str
         'gsc' => false, 'ga4' => false, 'keyEvents' => false, 'psi' => false, 'dom' => false, 'repo' => false, 'keywords' => false, 'gbp' => false,
     ];
     $coverage['keywords'] = $kw !== [];
-    $coverage['keywordsAi'] = is_array($kwAi['insights'] ?? null)
-        || is_array($cursor['keywordsAi']['insights'] ?? null)
-        || is_array($cursor['insights']['keywords'] ?? null);
+    unset($coverage['keywordsAi']);
 
     return [
         'ok' => true,

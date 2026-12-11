@@ -617,7 +617,7 @@ function reportNarrative(string $dataDir, string $host, string $lang, array $bri
         return $cached['narrative'] + ['source' => 'cache', 'error' => ''];
     }
 
-    $cfg = ersLoadGeminiConfig();
+    $cfg = ersLoadGeminiProConfig();
     if ($cfg['apiKey'] === '') {
         return ['source' => 'template', 'error' => '', 'verdict' => '', 'findings' => [], 'moves' => []];
     }
@@ -642,10 +642,10 @@ function reportNarrative(string $dataDir, string $host, string $lang, array $bri
                 'role' => 'user',
                 'parts' => [['text' => json_encode($brief, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}']],
             ]],
-            // Informe cliente: thinking low para caber en el timeout corto del proxy.
+            // Modelo avanzado con thinking medium: el JSON es corto, pero el razonamiento evita afirmar de más.
             'generationConfig' => array_merge([
                 'temperature' => 0.3,
-                'maxOutputTokens' => 1800,
+                'maxOutputTokens' => 8192,
                 'responseMimeType' => 'application/json',
                 'responseSchema' => [
                     'type' => 'object',
@@ -672,9 +672,9 @@ function reportNarrative(string $dataDir, string $host, string $lang, array $bri
                     ],
                     'required' => ['verdict', 'findings', 'moves'],
                 ],
-            ], ersGeminiThinkingConfig($cfg, 'low')),
+            ], ersGeminiThinkingConfig($cfg, 'medium')),
         ];
-        $res = ersGeminiHttp(ersGeminiUrl($cfg), $payload, 28);
+        $res = ersGeminiHttp(ersGeminiUrl($cfg), $payload, 75);
         $text = '';
         foreach ($res['candidates'][0]['content']['parts'] ?? [] as $part) {
             if (empty($part['thought']) && isset($part['text']) && is_string($part['text'])) {

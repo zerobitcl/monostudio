@@ -14,7 +14,7 @@ if (!defined('ERS_LIBRARY')) {
 
 const RADIOGRAFIA_VERSION = '2026.11.26-live';
 const RADIOGRAFIA_TTL = 21600; // 6 h
-const RADIOGRAFIA_AI_TIMEOUT = 70;
+const RADIOGRAFIA_AI_TIMEOUT = 120;
 const RADIOGRAFIA_TITLE_COOLDOWN_DAYS = 14;
 
 function radiografiaFile(string $dataDir, string $host): string
@@ -1111,7 +1111,7 @@ function radiografiaNarrativeSchema(): array
 
 function radiografiaNarrate(array $facts, array $detectors): array
 {
-    $cfg = ersLoadGeminiConfig();
+    $cfg = ersLoadGeminiProConfig();
     if ($cfg['apiKey'] === '') {
         return [
             'markdown' => radiografiaFallbackMarkdown($facts, $detectors),
@@ -1167,7 +1167,8 @@ TXT;
         ]],
         'generationConfig' => array_merge([
             'temperature' => 0.25,
-            'maxOutputTokens' => 8192,
+            // Incluye tokens de razonamiento (thinking high).
+            'maxOutputTokens' => 20480,
             'responseMimeType' => 'application/json',
             'responseSchema' => radiografiaNarrativeSchema(),
         ], ersGeminiThinkingConfig($cfg)),

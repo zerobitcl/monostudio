@@ -187,9 +187,19 @@
               <option value="mrr">Mayor MRR</option>
             </select>
           </label>
+          <button class="btn btn--ghost" id="btnRrImport" type="button">Traer de Clientes</button>
           <button class="btn btn--neon" id="btnRrNew" type="button">+ Web / Proyecto</button>
         </div>
       </div>
+
+      <section class="rr-import" id="rrImport" hidden aria-label="Traer clientes a Rank &amp; Rent">
+        <div class="rr-import__head">
+          <p>Los clientes que elijas quedan también acá. Los cobros siguen en Clientes.</p>
+          <button type="button" class="btn btn--ghost btn--sm" id="btnRrImportClose">Cerrar</button>
+        </div>
+        <ul class="rr-import__list" id="rrImportList"></ul>
+        <button type="button" class="btn btn--neon btn--sm" id="btnRrImportConfirm">Sumar a Rank &amp; Rent</button>
+      </section>
 
       <section class="rr-kpis" id="rrKpis" aria-label="Resumen Rank & Rent">
         <button type="button" class="rr-kpi" data-rr-kpi="rented">
@@ -268,6 +278,12 @@
         <span class="visually-hidden">Buscar sitio</span>
         <input type="search" id="seoPickerSearch" placeholder="Buscar por nombre o dominio…" autocomplete="off" />
       </label>
+      <div class="seo-filter" id="seoFilter" role="tablist" aria-label="Filtrar sitios por salud" hidden>
+        <button type="button" class="seo-filter__btn is-active" role="tab" data-seo-filter="all">Todos <em>0</em></button>
+        <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="action">Requieren acción · 1–3★ <em>0</em></button>
+        <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="keep">5★ · No tocar <em>0</em></button>
+        <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="rr">Rank &amp; Rent <em>0</em></button>
+      </div>
       <div class="site-picker" id="seoClients" role="tablist" aria-label="Sitios de clientes"></div>
 
       <div class="seo-sticky" id="seoSticky" hidden>
@@ -287,44 +303,13 @@
       <p class="notice" id="seoNotice" hidden></p>
       <div class="notice notice--critical" id="seoCritical" hidden></div>
 
-      <section class="source-bar" id="sourceBar" hidden aria-label="Fuentes e Integraciones Conectadas">
-        <p class="source-bar__title">Fuentes e Integraciones Conectadas</p>
-        <div class="source-bar__row">
-          <button type="button" class="source-chip" data-source="gsc">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
-            <span class="source-chip__name">Search Console</span>
-            <em class="source-chip__state">Sin datos</em>
-          </button>
-          <button type="button" class="source-chip" data-source="ga4">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V10M12 19V5M19 19v-7"/></svg>
-            <span class="source-chip__name">Google Analytics 4</span>
-            <em class="source-chip__state">Sin conectar</em>
-          </button>
-          <button type="button" class="source-chip" data-source="maps">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z"/><circle cx="12" cy="11" r="2"/></svg>
-            <span class="source-chip__name">Google Maps</span>
-            <em class="source-chip__state">Sin vincular</em>
-          </button>
-          <button type="button" class="source-chip" data-source="serp">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
-            <span class="source-chip__name">DataForSEO</span>
-            <em class="source-chip__state">Pendiente</em>
-          </button>
-          <button type="button" class="source-chip" data-source="psi">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 8 8"/><path d="M12 12l4-2"/></svg>
-            <span class="source-chip__name">PageSpeed</span>
-            <em class="source-chip__state">Sin score</em>
-          </button>
-          <button type="button" class="source-chip" data-source="gemini">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 5.2L19 10l-5.4 1.8L12 17l-1.6-5.2L5 10l5.4-1.8z"/></svg>
-            <span class="source-chip__name">Gemini AI</span>
-            <em class="source-chip__state">Diagnóstico</em>
-          </button>
-          <button type="button" class="source-chip" data-source="pdf">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
-            <span class="source-chip__name">API2PDF</span>
-            <em class="source-chip__state">Exportación</em>
-          </button>
+      <!-- ============ CABECERA EJECUTIVA: ESTRELLAS + VEREDICTO ============ -->
+      <section class="seo-hero" id="seoSiteHero" hidden aria-label="Estado del sitio">
+        <div class="seo-hero__stars" id="seoHeroStars"></div>
+        <div class="seo-hero__text">
+          <p class="seo-hero__kicker" id="seoHeroKicker"></p>
+          <h3 class="seo-hero__title" id="seoHeroTitle"></h3>
+          <p class="seo-hero__advice" id="seoHeroAdvice"></p>
         </div>
       </section>
 
@@ -350,65 +335,6 @@
           <em id="seoPositionDelta"></em>
         </article>
         <div class="spark" id="seoSpark" role="img" aria-label="Clics por día"></div>
-      </div>
-
-      <!-- ============ CONEXIONES COMERCIALES: GA4 + GMB LADO A LADO ============ -->
-      <section class="connections-grid" id="connectionsGrid" hidden aria-label="Google Analytics y Google Business Profile">
-        <section class="ga-panel" id="gaPanel" aria-labelledby="gaTitle">
-          <header class="kw__head">
-            <div>
-              <h3 id="gaTitle">Google Analytics 4</h3>
-              <p class="kw__meta" id="gaMeta">Sesiones y contactos del sitio</p>
-            </div>
-            <span class="seo-badge" id="gaBadge">Sin conectar</span>
-          </header>
-          <div class="ga-panel__body" id="gaBody"></div>
-          <div class="ga-panel__connect" id="gaConnectWrap">
-            <label class="field">
-              <span>Propiedad GA4 vinculada</span>
-              <div class="gbp-search-row">
-                <select id="gaQuickSelect" aria-label="Seleccionar propiedad de Google Analytics 4"></select>
-                <button class="btn btn--neon btn--sm" id="btnGaQuickSave" type="button">Guardar</button>
-              </div>
-              <small class="field__hint" id="gaQuickHint"></small>
-            </label>
-          </div>
-        </section>
-
-        <section class="gbp-panel" id="gbpPanel" hidden aria-labelledby="gbpTitle">
-          <header class="kw__head">
-            <div>
-              <h3 id="gbpTitle">Google Business Profile</h3>
-              <p class="kw__meta" id="gbpMeta">Ficha de Google Maps vinculada al sitio</p>
-            </div>
-            <div class="gbp-panel__actions" id="gbpActions"></div>
-          </header>
-          <div class="gbp-panel__body" id="gbpBody"></div>
-          <div class="gbp-panel__search" id="gbpSearchWrap" hidden>
-            <label class="field">
-              <span>Buscar ficha en Google Maps</span>
-              <div class="gbp-search-row">
-                <input type="search" id="gbpSearchInput" placeholder="Nombre del negocio + ciudad…" autocomplete="off" />
-                <button class="btn btn--neon" id="btnGbpSearch" type="button">Buscar</button>
-              </div>
-            </label>
-            <ul class="gbp-results" id="gbpResults" hidden></ul>
-          </div>
-        </section>
-      </section>
-
-      <!-- ============ SALUD AUTOMATICA: SITEMAP Y CIUDAD SERP ============ -->
-      <div class="auto-health-bar" id="autoHealthBar" hidden>
-        <div class="auto-health__item" id="sitemapHealthItem">
-          <span class="auto-health__badge" id="sitemapHealthBadge">Sitemap</span>
-          <span class="auto-health__text" id="sitemapHealthText">Comprobando…</span>
-          <button type="button" class="btn btn--ghost btn--sm" id="btnSitemapEdit">Configurar</button>
-        </div>
-        <div class="auto-health__item" id="serpLocationItem">
-          <span class="auto-health__badge is-info">Ubicación SERP</span>
-          <span class="auto-health__text" id="serpLocationText">Detectando…</span>
-          <button type="button" class="btn btn--ghost btn--sm" id="btnSerpCityEdit">Cambiar</button>
-        </div>
       </div>
 
       <!-- ============ PROTAGONISTA: PROMPT DE ORO PARA CURSOR ============ -->
@@ -488,6 +414,110 @@
         </details>
       </section>
 
+      <!-- Todo lo que no es el Prompt de Oro vive acá, cerrado por defecto: a un clic, nunca en la cara. -->
+      <details class="seo-deep-dive" id="seoDeepDive">
+        <summary>Datos, conexiones y evidencia <small>Analytics, Maps, páginas, keywords, competencia, diagnóstico</small></summary>
+        <div class="seo-deep-dive__body">
+      <section class="source-bar" id="sourceBar" hidden aria-label="Fuentes e Integraciones Conectadas">
+        <p class="source-bar__title">Fuentes e Integraciones Conectadas</p>
+        <div class="source-bar__row">
+          <button type="button" class="source-chip" data-source="gsc">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+            <span class="source-chip__name">Search Console</span>
+            <em class="source-chip__state">Sin datos</em>
+          </button>
+          <button type="button" class="source-chip" data-source="ga4">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V10M12 19V5M19 19v-7"/></svg>
+            <span class="source-chip__name">Google Analytics 4</span>
+            <em class="source-chip__state">Sin conectar</em>
+          </button>
+          <button type="button" class="source-chip" data-source="maps">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z"/><circle cx="12" cy="11" r="2"/></svg>
+            <span class="source-chip__name">Google Maps</span>
+            <em class="source-chip__state">Sin vincular</em>
+          </button>
+          <button type="button" class="source-chip" data-source="serp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+            <span class="source-chip__name">DataForSEO</span>
+            <em class="source-chip__state">Pendiente</em>
+          </button>
+          <button type="button" class="source-chip" data-source="psi">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 8 8"/><path d="M12 12l4-2"/></svg>
+            <span class="source-chip__name">PageSpeed</span>
+            <em class="source-chip__state">Sin score</em>
+          </button>
+          <button type="button" class="source-chip" data-source="gemini">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 5.2L19 10l-5.4 1.8L12 17l-1.6-5.2L5 10l5.4-1.8z"/></svg>
+            <span class="source-chip__name">Gemini AI</span>
+            <em class="source-chip__state">Diagnóstico</em>
+          </button>
+          <button type="button" class="source-chip" data-source="pdf">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
+            <span class="source-chip__name">API2PDF</span>
+            <em class="source-chip__state">Exportación</em>
+          </button>
+        </div>
+      </section>
+
+      <!-- ============ CONEXIONES COMERCIALES: GA4 + GMB LADO A LADO ============ -->
+      <section class="connections-grid" id="connectionsGrid" hidden aria-label="Google Analytics y Google Business Profile">
+        <section class="ga-panel" id="gaPanel" aria-labelledby="gaTitle">
+          <header class="kw__head">
+            <div>
+              <h3 id="gaTitle">Google Analytics 4</h3>
+              <p class="kw__meta" id="gaMeta">Sesiones y contactos del sitio</p>
+            </div>
+            <span class="seo-badge" id="gaBadge">Sin conectar</span>
+          </header>
+          <div class="ga-panel__body" id="gaBody"></div>
+          <div class="ga-panel__connect" id="gaConnectWrap">
+            <label class="field">
+              <span>Propiedad GA4 vinculada</span>
+              <div class="gbp-search-row">
+                <select id="gaQuickSelect" aria-label="Seleccionar propiedad de Google Analytics 4"></select>
+                <button class="btn btn--neon btn--sm" id="btnGaQuickSave" type="button">Guardar</button>
+              </div>
+              <small class="field__hint" id="gaQuickHint"></small>
+            </label>
+          </div>
+        </section>
+
+        <section class="gbp-panel" id="gbpPanel" hidden aria-labelledby="gbpTitle">
+          <header class="kw__head">
+            <div>
+              <h3 id="gbpTitle">Google Business Profile</h3>
+              <p class="kw__meta" id="gbpMeta">Ficha de Google Maps vinculada al sitio</p>
+            </div>
+            <div class="gbp-panel__actions" id="gbpActions"></div>
+          </header>
+          <div class="gbp-panel__body" id="gbpBody"></div>
+          <div class="gbp-panel__search" id="gbpSearchWrap" hidden>
+            <label class="field">
+              <span>Buscar ficha en Google Maps</span>
+              <div class="gbp-search-row">
+                <input type="search" id="gbpSearchInput" placeholder="Nombre del negocio + ciudad…" autocomplete="off" />
+                <button class="btn btn--neon" id="btnGbpSearch" type="button">Buscar</button>
+              </div>
+            </label>
+            <ul class="gbp-results" id="gbpResults" hidden></ul>
+          </div>
+        </section>
+      </section>
+
+      <!-- ============ SALUD AUTOMATICA: SITEMAP Y CIUDAD SERP ============ -->
+      <div class="auto-health-bar" id="autoHealthBar" hidden>
+        <div class="auto-health__item" id="sitemapHealthItem">
+          <span class="auto-health__badge" id="sitemapHealthBadge">Sitemap</span>
+          <span class="auto-health__text" id="sitemapHealthText">Comprobando…</span>
+          <button type="button" class="btn btn--ghost btn--sm" id="btnSitemapEdit">Configurar</button>
+        </div>
+        <div class="auto-health__item" id="serpLocationItem">
+          <span class="auto-health__badge is-info">Ubicación SERP</span>
+          <span class="auto-health__text" id="serpLocationText">Detectando…</span>
+          <button type="button" class="btn btn--ghost btn--sm" id="btnSerpCityEdit">Cambiar</button>
+        </div>
+      </div>
+
       <!-- ============ DOS VISTAS OPERATIVAS: PAGINAS Y COMPETENCIA ============ -->
       <div class="seo-evidence" id="seoEvidence">
         <div class="seo-evidence__tabs" role="tablist" aria-label="Evidencia">
@@ -540,10 +570,8 @@
                 <h3 id="kwTitle">Keywords</h3>
                 <p class="kw__meta" id="kwMeta"></p>
               </div>
-              <button class="btn btn--ghost" id="btnKwAi" type="button">Keywords IA</button>
             </header>
             <div class="kw__stats" id="kwStats"></div>
-            <div class="kw-ai" id="kwAi" hidden aria-live="polite"></div>
             <div class="period-toggle kw__tabs" id="kwTabs" role="tablist" aria-label="Grupos de keywords">
               <button class="period-toggle__btn is-active" type="button" role="tab" data-kw-tab="striking">Oportunidades</button>
               <button class="period-toggle__btn" type="button" role="tab" data-kw-tab="lowCtr">CTR bajo</button>
@@ -693,6 +721,8 @@
               </form>
             </details>
           </div>
+        </div>
+      </details>
         </div>
       </details>
     </main>
@@ -873,7 +903,10 @@
       <section class="client-drawer__section">
         <div class="client-drawer__section-head">
           <h3>SEO</h3>
-          <button type="button" class="btn btn--ghost btn--sm" id="btnClientDrawerSeo">Ver en SEO</button>
+          <div class="client-drawer__section-actions">
+            <button type="button" class="btn btn--ghost btn--sm" id="btnClientDrawerRr" hidden>Pasar a Rank &amp; Rent</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="btnClientDrawerSeo">Ver en SEO</button>
+          </div>
         </div>
         <div class="client-drawer__seo" id="clientDrawerSeo"></div>
         <div class="spark spark--drawer" id="clientDrawerSpark" role="img" aria-label="Clics por día"></div>

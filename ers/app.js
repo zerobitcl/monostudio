@@ -718,6 +718,46 @@ class ReportModule {
  * Caché de resultados SEO por host. Vive en sessionStorage para que cambiar
  * de pestaña sea instantáneo sin volver a golpear la API de Google.
  */
+/**
+ * Salud 1–5 estrellas. Espejo de ersComputeSeoStars() en lib.php: mismos umbrales,
+ * para que la cartera, Rank & Rent y el perfil digan lo mismo aunque el radar no haya cargado.
+ */
+class SeoStars {
+  static COPY = {
+    0: { label: "Sin calificar", advice: "Sincronizar sitio" },
+    1: { label: "Intervención urgente", advice: "Corregir ya" },
+    2: { label: "Atención prioritaria", advice: "Correr Prompt de Oro" },
+    3: { label: "Oportunidad abierta", advice: "Prompt de Oro con foco" },
+    4: { label: "Sólida", advice: "Pulido puntual" },
+    5: { label: "Andando bien", advice: "Mejor no tocar" },
+  };
+
+  static compute(m) {
+    if (!m || !m.available) return { stars: 0, ...SeoStars.COPY[0], doNotTouch: false };
+    const clicks = Number(m.clicks) || 0;
+    const delta = Number(m.deltaClicks) || 0;
+    const critical = Number(m.critical) || 0;
+    const notIndexed = Number(m.notIndexed) || 0;
+    const potential = Number(m.potentialClicks) || 0;
+    const dropPct = clicks > 0 && delta < 0 ? Math.abs(delta) / Math.max(1, clicks - delta) : 0;
+    let stars = 5;
+    if (critical >= 3 || dropPct >= 0.35 || m.mapsDown) stars = 1;
+    else if (critical >= 1 || dropPct >= 0.15 || notIndexed >= 5) stars = 2;
+    else if (potential >= Math.max(15, Math.round(clicks * 0.25)) || dropPct > 0 || notIndexed > 0) stars = 3;
+    else if (potential > 0) stars = 4;
+    return { stars, ...SeoStars.COPY[stars], doNotTouch: stars === 5 };
+  }
+
+  static html(health, { withLabel = false } = {}) {
+    const n = Number(health?.stars) || 0;
+    const star = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>';
+    const cells = Array.from({ length: 5 }, (_, i) => `<i class="${i < n ? "is-on" : ""}">${star}</i>`).join("");
+    const text = n === 0 ? "Sin calificar" : `${n} de 5 estrellas · ${health.label}`;
+    const label = withLabel ? `<span class="stars__label">${health.advice || ""}</span>` : "";
+    return `<span class="stars stars--${n}" role="img" aria-label="${text}" title="${text} · ${health.advice || ""}">${cells}${label}</span>`;
+  }
+}
+
 class SeoStore {
   static data = new Map();
 
@@ -1196,6 +1236,8 @@ class RankRentModule {
     row.code = String(row.code || "");
     row.title = String(row.title || row.siteUrl || "Sin nombre");
     row.siteUrl = String(row.siteUrl || "");
+    row.clientId = String(row.clientId || "");
+    row.githubRepo = String(row.githubRepo || "");
     row.niche = String(row.niche || "");
     row.city = String(row.city || "");
     row.stage = RankRentModule.STAGES[row.stage] ? row.stage : "available";
@@ -1363,6 +1405,7 @@ class AppController {
     this.notebookClientId = null;
     this.profileClientId = null;
     this.seoPickerQuery = "";
+    this.seoFilter = "all";
     this.highlightDate = null;
     this.isSaving = false;
     this.agendaFilter = "all";
@@ -1467,7 +1510,8 @@ class AppController {
       "btnViewOrbit", "btnViewList", "btnOrbitExpand",
       "unlinkedPanel", "unlinkedList", "unlinkedCount", "ignoredHostsBar", "ignoredHostsCount", "btnRestoreIgnored",
       "requestList", "requestsEmpty",
-      "seoPickerSearchWrap", "seoPickerSearch", "seoClients", "seoNotice", "seoCritical", "seoKpis", "seoSpark", "seoInventory",
+      "seoSiteHero", "seoHeroStars", "seoHeroKicker", "seoHeroTitle", "seoHeroAdvice", "seoDeepDive",
+      "seoPickerSearchWrap", "seoPickerSearch", "seoFilter", "seoClients", "seoNotice", "seoCritical", "seoKpis", "seoSpark", "seoInventory",
       "seoRadar", "seoRadarList", "seoRadarMeta",
       "gbpPanel", "gbpMeta", "gbpActions", "gbpBody", "gbpSearchWrap", "gbpSearchInput", "btnGbpSearch", "gbpResults",
       "seoSignals", "seoSignalsEmpty", "seoPagesDrawer", "seoPagesCount",
@@ -1507,7 +1551,8 @@ class AppController {
       "exportModal", "exportText", "agendaDismissed", "agendaDismissedCount",
       "notebookTitle", "notebookSite", "notebookList", "notebookWatches", "notebookEmpty", "notebookForm", "notebookBody",
       "clientDrawer", "clientDrawerBackdrop", "clientDrawerTitle", "clientDrawerMeta", "clientDrawerBody",
-      "btnClientDrawerClose", "btnClientDrawerEdit", "btnClientDrawerSeo", "btnClientDrawerPaid",
+      "btnClientDrawerClose", "btnClientDrawerEdit", "btnClientDrawerSeo", "btnClientDrawerRr", "btnClientDrawerPaid",
+      "btnRrImport", "rrImport", "rrImportList", "btnRrImportConfirm", "btnRrImportClose",
       "clientDrawerContact", "clientDrawerWa", "clientDrawerCall",
       "clientDrawerBilling", "clientDrawerSeo", "clientDrawerSpark", "clientDrawerWork",
       "clientDrawerWatches", "clientDrawerNotes", "clientDrawerEmpty", "clientDrawerNoteForm", "clientDrawerNoteBody",
@@ -1662,6 +1707,7 @@ class AppController {
         if (host) this.selectSeoHost(host);
         this.setModule("seo");
       });
+      this.dom.btnClientDrawerRr?.addEventListener("click", () => this.toggleClientRankRent(this.profileClientId));
       this.dom.btnClientDrawerPaid?.addEventListener("click", () => {
         if (this.profileClientId) this.markClientPaid(this.profileClientId);
       });
@@ -1785,11 +1831,13 @@ class AppController {
       this.kwTab = btn.dataset.kwTab;
       this.renderKeywords();
     });
-    this.dom.btnKwAi?.addEventListener("click", () => this.analyzeKeywords());
+    // Las keywords ya no tienen botón IA propio: las lee el Prompt de Oro en una sola corrida.
     this.dom.btnAuditNext?.addEventListener("click", () => this.generateCursorAudit());
-    this.dom.kwAi.addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-kw-task]");
-      if (btn) this.taskFromKeywordAction(Number(btn.dataset.kwTask));
+    this.dom.seoFilter?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-seo-filter]");
+      if (!btn) return;
+      this.seoFilter = btn.dataset.seoFilter;
+      this.renderSeoPicker(this.seoHosts());
     });
     this.dom.btnAuditBatch.addEventListener("click", () => this.runAuditBatch({ autoContinue: true }));
     this.dom.btnAuditGenerate.addEventListener("click", () => this.generateCursorAudit());
@@ -3103,6 +3151,11 @@ class AppController {
 
     (this.rankRent || []).forEach((item) => {
       const host = RankRentModule.hostOf(item);
+      if (host && seen.has(host) && !seen.get(host).rankRentId) {
+        // Espejo: el cliente sigue siendo cliente, pero SEO sabe que también es un activo R&R.
+        seen.get(host).rankRentId = item.id;
+        return;
+      }
       if (!host || seen.has(host)) return;
       seen.set(host, { host, label: item.title || host, clientId: "", rankRentId: item.id });
     });
@@ -3352,7 +3405,6 @@ class AppController {
       this.dom.kwMeta.textContent = loading ? "Consultando queries en Search Console…" : "";
       this.dom.kwEmpty.hidden = false;
       this.dom.kwEmpty.textContent = loading ? "Cargando…" : kw?.error || "Sin datos de keywords.";
-      this.dom.kwAi.hidden = true;
       return;
     }
 
@@ -3549,6 +3601,8 @@ class AppController {
   };
 
   renderKeywordAi(kw) {
+    // Sin botón ni caja propios: la lectura de keywords viaja dentro del Prompt de Oro.
+    if (!this.dom.kwAi && !this.dom.btnKwAi) return;
     const ai = kw?.ai;
     const insights = ai?.insights;
     const btn = this.dom.btnKwAi;
@@ -3689,7 +3743,8 @@ class AppController {
 
   githubRepoForHost(host) {
     const client = this.clientForHost(host);
-    const raw = String(client?.githubRepo || "").trim();
+    const rr = (this.rankRent || []).find((item) => RankRentModule.hostOf(item) === host);
+    const raw = String(client?.githubRepo || rr?.githubRepo || "").trim();
     if (!raw) return "";
     // Mandar siempre owner/repo: evita líos de encoding con URLs en query/POST.
     const fromUrl = raw.match(/github\.com[/:]([^/\s?#]+)\/([^/\s?#]+)/i);
@@ -4392,7 +4447,6 @@ class AppController {
       ["dom", "HTML"],
       ["repo", "Repo"],
       ["keywords", "Keywords"],
-      ["keywordsAi", "Keywords IA"],
       ["gbp", "Google Maps"],
       ["plan", "Plan"],
     ];
@@ -4545,10 +4599,13 @@ class AppController {
       this.dom.cursorAuditSummary.removeAttribute("title");
     }
     delete this.dom.cursorAuditSummary.dataset.model;
-    this.dom.cursorAuditSummary.textContent = summaryText;
-    if (coverage?.keywordsAiNote) {
-      this.dom.cursorAuditMeta.textContent += ` ${coverage.keywordsAiNote}`;
+    if (insights.veredicto === "mantener") {
+      summaryText = `Veredicto: mantener.${summaryText ? `\n${summaryText}` : ""}`;
     }
+    // Lectura de keywords integrada: reemplaza al viejo botón "Keywords IA".
+    const kwReading = (insights.lectura_keywords || []).slice(0, 6).map((k) => `· ${k.tipo}: “${k.query}” — ${k.lectura}`);
+    if (kwReading.length) summaryText += `${summaryText ? "\n\n" : ""}Keywords\n${kwReading.join("\n")}`;
+    this.dom.cursorAuditSummary.textContent = summaryText;
     this.dom.cursorAuditPrompt.value = insights.cursorPrompt || "";
     this.syncPromptBox();
     this.dom.btnAuditCopy.disabled = !insights.cursorPrompt;
@@ -5381,6 +5438,7 @@ class AppController {
       this.seoRadarLoading = false;
       this.seoRadarLoaded = true;
       if (this.module === "seo") this.renderSeoRadar();
+      if (this.module === "rankrent") this.renderRankRent();
     }
   }
 
@@ -5986,6 +6044,22 @@ class AppController {
     body.appendChild(actions);
   }
 
+  /** Salud 1–5★ de un host: radar del servidor si lo tiene, si no el espejo local con lo ya cargado. */
+  seoHealthFor(host) {
+    const fromRadar = (this.seoRadar || []).find((s) => s.host === host)?.health;
+    const data = SeoStore.get(host);
+    if (fromRadar && fromRadar.stars > 0 && (!data || !data.totals)) return fromRadar;
+    if (!data || data.error || !data.totals) return fromRadar || SeoStars.compute(null);
+    return SeoStars.compute({
+      available: true,
+      clicks: data.totals.clicks,
+      deltaClicks: data.totalsDelta?.clicks,
+      critical: this.visibleSignals(host).filter((s) => s.severity >= 3).length,
+      notIndexed: data.inventory?.notIndexed,
+      potentialClicks: (this.seoRadar || []).find((s) => s.host === host)?.potentialClicks || 0,
+    });
+  }
+
   renderSeoRadar() {
     const root = this.dom.seoRadar;
     const list = this.dom.seoRadarList;
@@ -6059,6 +6133,7 @@ class AppController {
     this.dom.btnSeoIndex.disabled = this.indexing;
     this.dom.btnSeoIndex.textContent = this.indexing ? "Reenviando sitemap…" : "Reenviar sitemap";
     this.renderSeoSticky();
+    this.renderSeoHero();
 
     if (this.seoConnection && !this.seoConnection.connected) {
       this.#seoNotice(
@@ -6135,6 +6210,35 @@ class AppController {
     if (this.seoHost && !this.gbpData.has(this.seoHost)) {
       this.loadGbpHost(this.seoHost);
     }
+  }
+
+  renderSeoHero() {
+    const hero = this.dom.seoSiteHero;
+    if (!hero) return;
+    const entry = this.seoHosts().find((h) => h.host === this.seoHost);
+    const data = this.seoHost ? SeoStore.get(this.seoHost) : null;
+    if (!entry || !data?.totals) {
+      hero.hidden = true;
+      return;
+    }
+    const health = this.seoHealthFor(entry.host);
+    const verdict = this.auditData.get(entry.host)?.audit?.insights?.veredicto;
+    const advice = {
+      5: "Está funcionando. No toques la estructura que ya posiciona; solo corré el Prompt de Oro si cambió algo.",
+      4: "Base sólida. Un pulido puntual alcanza; el Prompt de Oro te dice cuál.",
+      3: "Hay demanda sin capturar. Corré el Prompt de Oro con foco.",
+      2: "Hay caída o deuda técnica. Corré el Prompt de Oro y aplicá en orden.",
+      1: "Hay algo roto. Corregilo primero, después optimizá.",
+      0: "Sincronizá el sitio para calificarlo.",
+    }[health.stars];
+    hero.hidden = false;
+    hero.dataset.stars = String(health.stars);
+    this.dom.seoHeroStars.innerHTML = SeoStars.html(health);
+    this.dom.seoHeroKicker.textContent = [entry.rankRentId ? "Rank & Rent" : entry.clientId ? "Cliente" : "Sin vincular", entry.host].join(" · ");
+    this.dom.seoHeroTitle.textContent = `${health.label}${health.stars ? ` · ${health.advice}` : ""}`;
+    this.dom.seoHeroAdvice.textContent = verdict === "mantener"
+      ? "El último análisis concluyó: mantener. No hay evidencia para tocar más."
+      : advice;
   }
 
   renderSeoSticky() {
@@ -6591,21 +6695,33 @@ class AppController {
   renderSeoPicker(hosts) {
     this.dom.seoClients.innerHTML = "";
     const q = this.seoPickerQuery;
-    const filtered = hosts.filter(({ host, label }) => {
-      if (!q) return true;
-      return host.includes(q) || String(label || "").toLowerCase().includes(q);
+    const filter = this.seoFilter || "all";
+    const starsOf = (host) => this.seoHealthFor(host).stars;
+    const filtered = hosts.filter(({ host, label, rankRentId }) => {
+      if (q && !(host.includes(q) || String(label || "").toLowerCase().includes(q))) return false;
+      const n = starsOf(host);
+      if (filter === "action") return n >= 1 && n <= 3;
+      if (filter === "keep") return n === 5;
+      if (filter === "rr") return Boolean(rankRentId);
+      return true;
     });
 
     if (this.dom.seoPickerSearchWrap) {
       this.dom.seoPickerSearchWrap.hidden = hosts.length < 8;
     }
+    this.#paintSeoFilter(hosts);
 
-    const linked = filtered
-      .filter((h) => h.clientId)
-      .sort((a, b) => this.#seoHostScore(b.host) - this.#seoHostScore(a.host) || a.label.localeCompare(b.label));
-    const unlinked = filtered
-      .filter((h) => !h.clientId)
-      .sort((a, b) => this.#seoHostScore(b.host) - this.#seoHostScore(a.host) || a.host.localeCompare(b.host));
+    // Menos estrellas primero (lo que pide mano); sin calificar al final; 5★ abajo de lo calificado.
+    const rank = (host) => {
+      const n = starsOf(host);
+      return n === 0 ? 6 : n;
+    };
+    const byUrgency = (a, b) => rank(a.host) - rank(b.host)
+      || this.#seoHostScore(b.host) - this.#seoHostScore(a.host)
+      || String(a.label).localeCompare(String(b.label));
+    const linked = filtered.filter((h) => h.clientId && !h.rankRentId).sort(byUrgency);
+    const rankRentHosts = filtered.filter((h) => h.rankRentId).sort(byUrgency);
+    const unlinked = filtered.filter((h) => !h.clientId && !h.rankRentId).sort(byUrgency);
 
     const fragment = document.createDocumentFragment();
     const appendGroup = (title, items) => {
@@ -6621,6 +6737,7 @@ class AppController {
     };
 
     appendGroup("Clientes", linked);
+    appendGroup("Rank & Rent", rankRentHosts);
     appendGroup("Sin vincular", unlinked);
 
     if (!filtered.length) {
@@ -6633,17 +6750,39 @@ class AppController {
     this.dom.seoClients.appendChild(fragment);
   }
 
-  #seoChip({ host, label, clientId, alias }) {
+  #paintSeoFilter(hosts) {
+    const bar = this.dom.seoFilter;
+    if (!bar) return;
+    bar.hidden = hosts.length < 2;
+    const counts = {
+      all: hosts.length,
+      action: hosts.filter((h) => { const n = this.seoHealthFor(h.host).stars; return n >= 1 && n <= 3; }).length,
+      keep: hosts.filter((h) => this.seoHealthFor(h.host).stars === 5).length,
+      rr: hosts.filter((h) => h.rankRentId).length,
+    };
+    const active = this.seoFilter || "all";
+    bar.querySelectorAll("[data-seo-filter]").forEach((btn) => {
+      const key = btn.dataset.seoFilter;
+      btn.classList.toggle("is-active", key === active);
+      btn.setAttribute("aria-selected", String(key === active));
+      const n = btn.querySelector("em");
+      if (n) n.textContent = String(counts[key] ?? 0);
+    });
+  }
+
+  #seoChip({ host, label, clientId, alias, rankRentId }) {
     const data = SeoStore.get(host);
     const critical = this.visibleSignals(host).filter((s) => s.severity >= 3).length;
     const notIndexed = Number(data?.inventory?.notIndexed || 0);
 
+    const orphan = !clientId && !rankRentId;
+    const health = this.seoHealthFor(host);
     const wrap = document.createElement("div");
-    wrap.className = `site-chip-wrap${clientId ? "" : " is-orphan"}`;
+    wrap.className = `site-chip-wrap${orphan ? " is-orphan" : ""}`;
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `site-chip${host === this.seoHost ? " is-active" : ""}${notIndexed ? " is-critical" : ""}${clientId ? "" : " is-orphan"}`;
+    btn.className = `site-chip${host === this.seoHost ? " is-active" : ""}${notIndexed ? " is-critical" : ""}${orphan ? " is-orphan" : ""}${health.doNotTouch ? " is-keep" : ""}`;
     btn.dataset.host = host;
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", String(host === this.seoHost));
@@ -6652,12 +6791,20 @@ class AppController {
     name.textContent = label;
     const domain = document.createElement("small");
     domain.textContent = host;
-    btn.append(name, domain);
+    const starsRow = document.createElement("span");
+    starsRow.className = "site-chip__stars";
+    starsRow.innerHTML = SeoStars.html(health) + (health.stars ? `<b>${health.advice}</b>` : "");
+    btn.append(name, domain, starsRow);
 
-    if (!clientId) {
+    if (orphan) {
       const tag = document.createElement("em");
       tag.className = "site-chip__tag";
       tag.textContent = "Sin cliente";
+      btn.appendChild(tag);
+    } else if (rankRentId) {
+      const tag = document.createElement("em");
+      tag.className = "site-chip__tag";
+      tag.textContent = "R&R";
       btn.appendChild(tag);
     } else if (alias) {
       const tag = document.createElement("em");
@@ -6671,11 +6818,6 @@ class AppController {
       badge.className = "site-chip__badge site-chip__badge--issue";
       badge.textContent = "!";
       btn.appendChild(badge);
-    } else if (critical) {
-      const badge = document.createElement("span");
-      badge.className = `site-chip__badge${notIndexed ? " site-chip__badge--issue" : ""}`;
-      badge.textContent = String(critical);
-      btn.appendChild(badge);
     } else if (!data) {
       const badge = document.createElement("span");
       badge.className = "site-chip__badge site-chip__badge--idle";
@@ -6684,7 +6826,7 @@ class AppController {
     }
 
     wrap.appendChild(btn);
-    if (!clientId) {
+    if (orphan) {
       const create = document.createElement("button");
       create.type = "button";
       create.className = "site-chip__create";
@@ -8648,6 +8790,112 @@ class AppController {
     }
   }
 
+  /* ---------- Puente Clientes <-> Rank & Rent (espejo) ---------- */
+  /** Activo R&R vinculado a un cliente: por clientId o, si no hay, por mismo dominio. */
+  rankRentForClient(client) {
+    if (!client) return null;
+    const hosts = GscModule.hostsOf(client);
+    return (this.rankRent || []).find((item) => item.clientId === client.id
+      || (hosts.length && hosts.includes(RankRentModule.hostOf(item)))) || null;
+  }
+
+  /** Crea el activo espejo. El cliente sigue en Clientes: los cobros globales no se tocan. */
+  #rankRentFromClient(client) {
+    const day = Number(String(client.nextBillingDate || "").slice(8, 10)) || 0;
+    return RankRentModule.migrate({
+      id: `rr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      code: RankRentModule.nextCode(this.rankRent),
+      title: client.name,
+      siteUrl: client.siteUrl || "",
+      clientId: client.id,
+      githubRepo: client.githubRepo || "",
+      stage: client.inDevelopment ? "incubating" : "rented",
+      flowOk: false,
+      monthlyCLP: client.inDevelopment ? 0 : Number(client.valueCLP) || 0,
+      billingDay: day,
+      contacts: client.phone ? [{ id: `c-${Date.now().toString(36)}`, name: client.name, phone: client.phone, role: "tenant", note: "" }] : [],
+      createdAt: Date.now(),
+    });
+  }
+
+  async toggleClientRankRent(clientId) {
+    const client = this.clients.find((c) => c.id === clientId);
+    if (!client) return;
+    const existing = this.rankRentForClient(client);
+    if (existing) {
+      this.closeClientProfile();
+      this.setModule("rankrent");
+      this.openRrDrawer(existing.id);
+      return;
+    }
+    const prev = this.rankRent;
+    this.rankRent = [this.#rankRentFromClient(client), ...this.rankRent];
+    try {
+      await this.persistState();
+      this.renderAll();
+      this.renderClientProfile();
+      this.showToast(`${client.name} ahora también está en Rank & Rent`);
+    } catch {
+      this.rankRent = prev;
+    }
+  }
+
+  openRrImport() {
+    const box = this.dom.rrImport;
+    const list = this.dom.rrImportList;
+    if (!box || !list) return;
+    const candidates = this.clients.filter((c) => GscModule.hostOf(c.siteUrl) && !this.rankRentForClient(c));
+    list.innerHTML = "";
+    if (!candidates.length) {
+      const li = document.createElement("li");
+      li.className = "notebook__empty";
+      li.textContent = "Todos tus clientes con sitio ya están en Rank & Rent.";
+      list.appendChild(li);
+    }
+    candidates.forEach((client) => {
+      const li = document.createElement("li");
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = client.id;
+      const name = document.createElement("span");
+      name.textContent = client.name;
+      const host = document.createElement("small");
+      host.textContent = GscModule.hostOf(client.siteUrl);
+      label.append(input, name, host);
+      li.appendChild(label);
+      list.appendChild(li);
+    });
+    if (this.dom.btnRrImportConfirm) this.dom.btnRrImportConfirm.disabled = !candidates.length;
+    box.hidden = false;
+  }
+
+  async confirmRrImport() {
+    const ids = [...(this.dom.rrImportList?.querySelectorAll("input:checked") || [])].map((el) => el.value);
+    if (!ids.length) {
+      this.showToast("Elegí al menos un cliente");
+      return;
+    }
+    const prev = this.rankRent;
+    let next = [...this.rankRent];
+    ids.forEach((id) => {
+      const client = this.clients.find((c) => c.id === id);
+      if (!client) return;
+      // nextCode lee la lista vigente: calculamos sobre `next` para no repetir códigos en el lote.
+      this.rankRent = next;
+      next = [this.#rankRentFromClient(client), ...next];
+    });
+    this.rankRent = next;
+    try {
+      await this.persistState();
+      if (this.dom.rrImport) this.dom.rrImport.hidden = true;
+      this.renderAll();
+      this.showToast(`${ids.length} ${ids.length === 1 ? "cliente sumado" : "clientes sumados"} a Rank & Rent`);
+    } catch {
+      this.rankRent = prev;
+    }
+  }
+
   /* ---------- Perfil de cliente ---------- */
   openClientProfile(id) {
     const client = this.clients.find((c) => c.id === id);
@@ -8702,6 +8950,11 @@ class AppController {
     }
     if (this.dom.btnClientDrawerSeo) {
       this.dom.btnClientDrawerSeo.hidden = !GscModule.hostOf(client.siteUrl);
+    }
+    if (this.dom.btnClientDrawerRr) {
+      const linkedRr = this.rankRentForClient(client);
+      this.dom.btnClientDrawerRr.hidden = !GscModule.hostOf(client.siteUrl);
+      this.dom.btnClientDrawerRr.textContent = linkedRr ? "Ver en Rank & Rent" : "Pasar a Rank & Rent";
     }
 
     this.#renderProfileSeo(client);
@@ -9335,6 +9588,9 @@ class AppController {
   /* ---------- Rank & Rent ---------- */
   bindRankRentEvents() {
     this.dom.btnRrNew?.addEventListener("click", () => this.openRrDrawer(null));
+    this.dom.btnRrImport?.addEventListener("click", () => this.openRrImport());
+    this.dom.btnRrImportClose?.addEventListener("click", () => { if (this.dom.rrImport) this.dom.rrImport.hidden = true; });
+    this.dom.btnRrImportConfirm?.addEventListener("click", () => this.confirmRrImport());
     this.dom.btnRrDrawerClose?.addEventListener("click", () => this.closeRrDrawer());
     this.dom.rrDrawerBackdrop?.addEventListener("click", () => this.closeRrDrawer());
 
@@ -9485,6 +9741,8 @@ class AppController {
 
   renderRankRent() {
     if (!this.dom.panelRankRent) return;
+    // Las estrellas de cada fila salen del radar; si SEO aún no lo cargó, lo pedimos acá.
+    if (!this.seoRadarLoaded && !this.seoRadarLoading) this.loadSeoRadar();
     const items = (this.rankRent || []).map(RankRentModule.migrate);
 
     // KPIs globales sobre toda la cartera Rank & Rent
@@ -9666,6 +9924,20 @@ class AppController {
       gscSpan.className = "rr-asset__clicks";
       gscSpan.textContent = `${GscModule.fmt(seoSnap.summary.clicks)} clics`;
       sub.appendChild(gscSpan);
+    }
+    if (host) {
+      const health = this.seoHealthFor(host);
+      const starsSpan = document.createElement("span");
+      starsSpan.className = "rr-asset__stars";
+      starsSpan.innerHTML = SeoStars.html(health);
+      sub.appendChild(starsSpan);
+    }
+    if (item.clientId) {
+      const mirror = document.createElement("span");
+      mirror.className = "client-badge-rr";
+      mirror.title = "Vinculado a un cliente: los cobros siguen en Clientes";
+      mirror.textContent = "CLIENTE";
+      sub.appendChild(mirror);
     }
     if (host) {
       const seoBtn = document.createElement("button");
@@ -10217,6 +10489,8 @@ class AppController {
       code: existing?.code || RankRentModule.nextCode(this.rankRent),
       title,
       siteUrl: normalizedUrl,
+      clientId: existing?.clientId || "",
+      githubRepo: existing?.githubRepo || "",
       niche: this.dom.rrNiche.value.trim(),
       city: this.dom.rrCity.value.trim(),
       stage: this.dom.rrStage.value || "available",
