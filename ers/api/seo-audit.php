@@ -34,7 +34,8 @@ const SEO_AUDIT_DOM_BUDGET = 42;
 const SEO_AUDIT_DOM_TTL = 604800; // 7 días: re-scrape si el HTML cambió de firma
 const SEO_AUDIT_REPO_TTL = 21600; // 6 h
 const SEO_AUDIT_REPO_BYTES = 110000;
-const SEO_AUDIT_AI_TIMEOUT = 135;
+// Deja margen antes del corte del proxy (~60 s) para ensamblar y guardar el plan.
+const SEO_AUDIT_AI_BUDGET = 45;
 const SEO_AUDIT_VERSION = '2026.11.21-tuning';
 const SEO_AUDIT_PLAN_SCHEMA = '2026.12.11-carbon-unificado';
 
@@ -3252,6 +3253,7 @@ function seoAuditCodeDeltaBlock(array $repo, string $prevSha): string
 
 function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, string $focus = 'integral'): array
 {
+    $deadline = (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true)) + SEO_AUDIT_AI_BUDGET;
     $focus = seoAuditNormalizeFocus($focus);
     // $fresh pide otra redacción, pero con el mismo commit y el mismo HTML sale el mismo plan.
     $unchanged = seoAuditSameInputsPlan($dataDir, $host, $focus);
@@ -3268,9 +3270,8 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, s
     $site = gscReadJson(gscHostCacheFile($dataDir, $host), []);
     $hasSite = ($site['host'] ?? '') === $host;
     $urls = seoAuditInventoryUrls($hasSite ? $site : [], $host);
-    $sa = gscLoadServiceAccount($dataDir, $dataDir . '/gsc-service-account.json');
-    // $fresh regenera solo la redacción Gemini. PSI/GA respetan su TTL (Actualizar SEO los fuerza).
-    $dossier = dossierBuild($dataDir, $sa, $host, false, true);
+    // Sincronizar sitio refresca las fuentes; la redacción usa ese contexto sin esperar a otras APIs.
+    $dossier = dossierRead($dataDir, $host);
     if (empty($dossier['ok'])) {
         throw new RuntimeException('No hay inventario para este sitio. Cargá Search Console, páginas en la ficha o el HTML de la home.');
     }
@@ -3447,12 +3448,10 @@ TXT;
         ], ersGeminiThinkingConfig($cfg)),
     ];
 
-    $budget = SEO_AUDIT_AI_TIMEOUT + 30;
-    @set_time_limit($budget);
     $raw = null;
     $narrative = 'gemini';
     try {
-        $res = ersGeminiHttp(ersGeminiUrl($cfg), $payload, SEO_AUDIT_AI_TIMEOUT);
+        $res = ersGeminiHttp(ersGeminiUrl($cfg), $payload, SEO_AUDIT_AI_BUDGET, $deadline);
         $text = '';
         foreach ($res['candidates'][0]['content']['parts'] ?? [] as $part) {
             if (empty($part['thought']) && isset($part['text']) && is_string($part['text'])) {

@@ -455,12 +455,15 @@ class SeoAuditModule {
 
   static #gateway(status, context = "batch") {
     if ([502, 503, 504].includes(status)) {
+      if (context === "gold-plan") {
+        return "El servidor no pudo completar la actualización del plan. Reintentá sin volver a sincronizar el sitio.";
+      }
       if (context === "plan") {
         return "Gemini o el servidor tardaron demasiado. Reintentá el plan: lo ya calculado (HTML, keywords, métricas) queda en caché.";
       }
       return "El servidor cortó por tiempo. Volvé a pulsar Continuar lote: lo ya leído queda guardado.";
     }
-    return context === "plan"
+    return context === "plan" || context === "gold-plan"
       ? `El plan respondió ${status}`
       : `La auditoría respondió ${status}`;
   }
@@ -512,7 +515,7 @@ class SeoAuditModule {
       cache: "no-store",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ host, fresh, focus }),
-    }).then((res) => SeoAuditModule.#read(res, "plan"));
+    }).then((res) => SeoAuditModule.#read(res, "gold-plan"));
   }
 
   static radiografia(host, repo = "", fresh = false) {
@@ -5123,7 +5126,11 @@ class AppController {
       }
       const fresh = Boolean(prev?.audit?.ready);
       const data = await SeoAuditModule.cursorAudit(host, fresh, this.auditFocus);
-      const status = await SeoAuditModule.status(host, repo, this.auditFocus);
+      const status = await SeoAuditModule.status(host, repo, this.auditFocus).catch((err) => {
+        if (!data.insights || !prev) throw err;
+        // El plan ya está listo aunque falle la lectura auxiliar del tablero.
+        return { ...prev };
+      });
       if (data.insights) {
         status.audit = {
           ready: true,
@@ -5163,7 +5170,7 @@ class AppController {
       if (data.codeUnchanged) {
         this.showToast(data.codeNote || "El repo no tiene commits nuevos. Hacé push y volvé a generar el plan.", 6800);
       } else if (data.narrative === "fallback") {
-        this.showToast("Plan listo con redacción base (Gemini no devolvió JSON)", 5200);
+        this.showToast("Plan listo con los hallazgos guardados. Gemini no pudo completar la redacción.", 5600);
       } else if (data.codeChanged) {
         const short = String(data.commitSha || "").slice(0, 7);
         this.showToast(short ? `Plan nuevo sobre el commit ${short}` : "Plan nuevo sobre el código actual");

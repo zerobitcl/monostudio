@@ -2008,7 +2008,7 @@ function ersGeminiUrl(array $cfg): string
         . ':generateContent?key=' . rawurlencode($cfg['apiKey']);
 }
 
-function ersGeminiHttp(string $url, array $payload, int $timeout = 60): array
+function ersGeminiHttp(string $url, array $payload, int $timeout = 60, ?float $deadline = null): array
 {
     $encode = static function (array $payload): string {
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
@@ -2018,7 +2018,14 @@ function ersGeminiHttp(string $url, array $payload, int $timeout = 60): array
         return $body;
     };
 
-    $attempt = static function (string $body) use ($url, $timeout): array {
+    $attempt = static function (string $body) use ($url, $timeout, $deadline): array {
+        $attemptTimeout = $timeout;
+        if ($deadline !== null) {
+            $attemptTimeout = min($timeout, (int) floor($deadline - microtime(true)));
+            if ($attemptTimeout < 1) {
+                throw new RuntimeException('Se agotó el tiempo disponible para Gemini.');
+            }
+        }
         $fail = static function (int $code, string $msg, bool $transport = false): array {
             $retry = $transport || in_array($code, [429, 500, 502, 503, 504], true)
                 || stripos($msg, 'overload') !== false
@@ -2039,7 +2046,7 @@ function ersGeminiHttp(string $url, array $payload, int $timeout = 60): array
                 CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
                 CURLOPT_POSTFIELDS => $body,
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_TIMEOUT => $attemptTimeout,
             ]);
             $raw = curl_exec($ch);
             $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -2064,7 +2071,7 @@ function ersGeminiHttp(string $url, array $payload, int $timeout = 60): array
                 'method' => 'POST',
                 'header' => "Content-Type: application/json\r\n",
                 'content' => $body,
-                'timeout' => $timeout,
+                'timeout' => $attemptTimeout,
                 'ignore_errors' => true,
             ],
         ]);
@@ -2100,7 +2107,7 @@ function ersGeminiHttp(string $url, array $payload, int $timeout = 60): array
         }
         $first = $stripped;
     }
-    if (!empty($first['retry'])) {
+    if (!empty($first['retry']) && ($deadline === null || $deadline - microtime(true) >= 2.5)) {
         usleep(1500000);
         $second = $attempt($encode($payload));
         if (!empty($second['ok'])) {
