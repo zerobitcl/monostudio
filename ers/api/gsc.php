@@ -443,6 +443,7 @@ function gscHostEntry(array $entry): array
             $loc = trim(preg_replace('/\s*,\s*/', ',', preg_replace('/\s+/u', ' ', $loc) ?? $loc) ?? $loc);
             return function_exists('ersClip') ? ersClip($loc, 140) : substr($loc, 0, 140);
         })((string) ($entry['locationName'] ?? '')),
+        'singlePage' => !empty($entry['singlePage']),
     ];
 }
 
@@ -2559,6 +2560,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'config') {
         'locationName' => array_key_exists('locationName', $input)
             ? (string) $input['locationName']
             : (string) ($prev['locationName'] ?? ''),
+        'singlePage' => array_key_exists('singlePage', $input)
+            ? (!empty($input['singlePage']) && $input['singlePage'] !== 'false' && $input['singlePage'] !== '0')
+            : !empty($prev['singlePage']),
     ]);
     $config['hosts'][$host] = $next;
 

@@ -15,7 +15,7 @@ require_once __DIR__ . '/gsc.php';
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/gbp.php';
 
-const DOSSIER_VERSION = '2026.11.26-unified';
+const DOSSIER_VERSION = '2026.12.20-golden-info';
 const DOSSIER_SERP_CHILE = 2152;
 const DOSSIER_GA_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
 const DOSSIER_GA_TTL = 21600;
@@ -360,12 +360,18 @@ function dossierSchemaGraph(mixed $json): array
             if (in_array('Service', $types, true)) {
                 $serviceOf = dossierSchemaIdRef($node['provider'] ?? $node['broker'] ?? $node['offeredBy'] ?? null);
             }
+            $refsBiz = dossierSchemaIdRef($node['publisher'] ?? $node['about'] ?? $node['creator'] ?? $node['author'] ?? null);
+            $hasOffers = !empty($node['makesOffer']) || !empty($node['hasOfferCatalog']);
+            $hasIdentity = !empty($node['telephone']) || !empty($node['address']) || !empty($node['email']);
             $nodes[] = [
                 'id' => ersClip($id, 180),
                 'types' => array_slice($types, 0, 4),
                 'areaServed' => dossierSchemaStrings($node['areaServed'] ?? null),
                 'sameAs' => dossierSchemaStrings($node['sameAs'] ?? null),
                 'serviceOf' => ersClip($serviceOf, 180),
+                'refsBiz' => ersClip($refsBiz, 180),
+                'hasOffers' => $hasOffers,
+                'hasIdentity' => $hasIdentity,
             ];
         }
         foreach ($node as $key => $child) {
@@ -379,24 +385,42 @@ function dossierSchemaGraph(mixed $json): array
 
     $business = [];
     foreach ($nodes as $node) {
-        $local = array_intersect($node['types'], ['LocalBusiness', 'Organization', 'ProfessionalService', 'Store']);
+        $local = array_intersect($node['types'], [
+            'LocalBusiness', 'Organization', 'ProfessionalService', 'Store', 'Restaurant',
+            'Dentist', 'Attorney', 'MedicalBusiness', 'HomeAndConstructionBusiness',
+            'LegalService', 'HealthAndBeautyBusiness', 'LodgingBusiness', 'RealEstateAgent',
+        ]);
         if ($local !== [] && $node['id'] !== '') {
             $business[$node['id']] = $node;
         }
     }
     $linked = false;
     foreach ($nodes as $node) {
-        if (!in_array('Service', $node['types'], true)) {
-            continue;
+        if (in_array('Service', $node['types'], true)) {
+            $ref = (string) $node['serviceOf'];
+            if ($ref !== '' && isset($business[$ref])) {
+                $biz = $business[$ref];
+                if ($biz['areaServed'] !== [] || $biz['sameAs'] !== [] || !empty($biz['hasIdentity']) || $node['areaServed'] !== [] || $node['sameAs'] !== []) {
+                    $linked = true;
+                    break;
+                }
+            }
         }
-        $ref = (string) $node['serviceOf'];
-        if ($ref === '' || !isset($business[$ref])) {
-            continue;
+        $refBiz = (string) ($node['refsBiz'] ?? '');
+        if ($refBiz !== '' && isset($business[$refBiz])) {
+            $biz = $business[$refBiz];
+            if (!empty($biz['hasOffers']) || $biz['areaServed'] !== [] || $biz['sameAs'] !== [] || !empty($biz['hasIdentity'])) {
+                $linked = true;
+                break;
+            }
         }
-        $biz = $business[$ref];
-        if ($biz['areaServed'] !== [] || $biz['sameAs'] !== [] || $node['areaServed'] !== [] || $node['sameAs'] !== []) {
-            $linked = true;
-            break;
+    }
+    if (!$linked) {
+        foreach ($business as $biz) {
+            if (!empty($biz['hasOffers']) && ($biz['areaServed'] !== [] || $biz['sameAs'] !== [] || !empty($biz['hasIdentity']))) {
+                $linked = true;
+                break;
+            }
         }
     }
 
@@ -950,7 +974,7 @@ function dossierFetchDom(string $url): array
                 }
                 $t = trim(preg_replace('/\s+/u', ' ', $node->textContent ?? '') ?? '');
                 if ($t !== '') {
-                    $parts[] = gscAscii($t);
+                    $parts[] = $t;
                 }
             }
         }
@@ -958,7 +982,7 @@ function dossierFetchDom(string $url): array
     };
     $attrOf = static function (string $expr) use ($xpath): string {
         foreach ($xpath->query($expr) ?: [] as $attr) {
-            return gscAscii(trim((string) $attr->nodeValue));
+            return trim(preg_replace('/\s+/u', ' ', (string) $attr->nodeValue) ?? '');
         }
         return '';
     };
@@ -1130,7 +1154,7 @@ function dossierFetchDom(string $url): array
             $internalTargets[$path]['contextual']++;
         }
         if ($internalTargets[$path]['sampleAnchor'] === '' && $anchor !== '') {
-            $internalTargets[$path]['sampleAnchor'] = gscAscii(ersClip($anchor, 80));
+            $internalTargets[$path]['sampleAnchor'] = ersClip($anchor, 80);
         }
     }
     $forms = $xpath->query('//form');
@@ -1213,7 +1237,7 @@ function dossierFetchDom(string $url): array
         }
     }
     $mainWordCount = dossierWordCountFromText($mainText);
-    $leadExcerpt = gscAscii(ersClip(trim(preg_replace('/\s+/u', ' ', $mainText) ?? ''), 280));
+    $leadExcerpt = ersClip(trim(preg_replace('/\s+/u', ' ', $mainText) ?? ''), 280);
     $leadParagraph = '';
     $hasList = false;
     $hasTable = false;
@@ -1224,24 +1248,19 @@ function dossierFetchDom(string $url): array
                 continue;
             }
             $text = trim(preg_replace('/\s+/u', ' ', (string) $para->textContent) ?? '');
-            $len = function_exists('mb_strlen') ? mb_strlen($text) : strlen($text);
-            if ($len < 40) {
+            $len = function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
+            if ($len < 32) {
                 continue;
             }
-            $leadParagraph = gscAscii(ersClip($text, 320));
+            $leadParagraph = ersClip($text, 320);
             break;
         }
         foreach ($xpath->query('.//ul|.//ol', $scope) ?: [] as $list) {
             if (!$list instanceof DOMElement || dossierNodeInChrome($list)) {
                 continue;
             }
-            $items = 0;
-            foreach ($list->childNodes as $child) {
-                if ($child instanceof DOMElement && strtolower($child->tagName) === 'li') {
-                    $items++;
-                }
-            }
-            if ($items >= 2) {
+            $liNodes = $xpath->query('.//li', $list);
+            if ($liNodes && $liNodes->length >= 2) {
                 $hasList = true;
                 break;
             }
@@ -2898,6 +2917,7 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
         !$hasErr
         && ($cached['host'] ?? '') === $host
         && ($cached['signature'] ?? '') === $signature
+        && (int) ($cached['version'] ?? 0) >= 2
         && $age >= 0
         && $age < 604800
         && is_array($cached['byUrl'] ?? null)
@@ -2915,6 +2935,7 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
             'title' => (string) ($row['title'] ?? ''),
             'meta' => (string) ($row['meta'] ?? ''),
             'h1' => (string) ($row['h1'] ?? ''),
+            'h2' => is_array($row['h2List'] ?? null) ? array_slice($row['h2List'], 0, 8) : [],
             'words' => (int) ($row['mainWordCount'] ?? $row['wordCount'] ?? 0),
             'schema' => is_array($row['schemas'] ?? null) ? $row['schemas'] : [],
         ];
@@ -2922,8 +2943,64 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
     $service->beginRun();
     try {
         $probe = ersGrowthProbe($service, $projectId, $host, $jobs, false, $local);
+
+        // Enriquecimiento 100% DataForSEO: volumen/CPC/dificultad/intención + Keyword Gap del líder directo.
+        $candKws = [];
+        foreach ($jobs as $j) {
+            $candKws[] = (string) $j['keyword'];
+        }
+        foreach (['striking', 'lowCtr', 'top'] as $bKey) {
+            foreach (array_slice(is_array($kw['buckets'][$bKey] ?? null) ? $kw['buckets'][$bKey] : [], 0, 8) as $kRow) {
+                if (is_array($kRow) && empty($kRow['brand']) && trim((string) ($kRow['q'] ?? '')) !== '') {
+                    $candKws[] = (string) $kRow['q'];
+                }
+            }
+        }
+        $topRivalDomain = '';
+        foreach ($probe['byUrl'] as $pPack) {
+            if (!is_array($pPack)) {
+                continue;
+            }
+            foreach (array_slice(is_array($pPack['relatedSearches'] ?? null) ? $pPack['relatedSearches'] : [], 0, 4) as $relKw) {
+                $candKws[] = (string) $relKw;
+            }
+            if ($topRivalDomain === '') {
+                foreach (is_array($pPack['competitors'] ?? null) ? $pPack['competitors'] : [] as $comp) {
+                    $cDom = is_array($comp) ? trim((string) ($comp['domain'] ?? '')) : '';
+                    if ($cDom !== '' && $cDom !== $host && !DataForSeoService::isAggregatorHost($cDom)) {
+                        $topRivalDomain = $cDom;
+                        break;
+                    }
+                }
+            }
+        }
+
+        $kwMetrics = [];
+        try {
+            $kmRes = $service->keywordMetrics($projectId, $candKws, $code, false);
+            $kwMetrics = is_array($kmRes['metrics'] ?? null) ? $kmRes['metrics'] : [];
+        } catch (Throwable) {
+            $kwMetrics = is_array($cached['keywordMetrics'] ?? null) ? $cached['keywordMetrics'] : [];
+        }
+
+        $competitorGap = ['domain' => '', 'keywords' => []];
+        if ($topRivalDomain !== '') {
+            try {
+                $rkRes = $service->competitorRankedKeywords($projectId, $topRivalDomain, false);
+                $competitorGap = [
+                    'domain' => (string) ($rkRes['domain'] ?? $topRivalDomain),
+                    'keywords' => is_array($rkRes['keywords'] ?? null) ? $rkRes['keywords'] : [],
+                ];
+            } catch (Throwable) {
+                $competitorGap = is_array($cached['competitorGap'] ?? null)
+                    ? $cached['competitorGap']
+                    : ['domain' => $topRivalDomain, 'keywords' => []];
+            }
+        }
+
         $service->finishRun($projectId);
         gscWriteJson($file, [
+            'version' => 2,
             'host' => $host,
             'fetchedAt' => time(),
             'signature' => $signature,
@@ -2932,6 +3009,8 @@ function dossierEnsureSerp(string $dataDir, string $host, bool $allowFetch, bool
             'locationName' => $name,
             'locationLabel' => $label !== '' ? $label : (string) ($probe['locationLabel'] ?? ''),
             'byUrl' => $probe['byUrl'],
+            'keywordMetrics' => $kwMetrics,
+            'competitorGap' => $competitorGap,
         ]);
     } catch (Throwable $e) {
         $service->finishRun($projectId);
@@ -3066,6 +3145,12 @@ function dossierPack(string $dataDir, string $host): array
         'name' => (string) ($serpFile['locationName'] ?? ''),
         'label' => (string) ($serpFile['locationLabel'] ?? ''),
     ] : ['code' => 0, 'name' => '', 'label' => ''];
+    $keywordMetrics = ($serpFile['host'] ?? '') === $host && is_array($serpFile['keywordMetrics'] ?? null)
+        ? $serpFile['keywordMetrics']
+        : [];
+    $competitorGap = ($serpFile['host'] ?? '') === $host && is_array($serpFile['competitorGap'] ?? null)
+        ? $serpFile['competitorGap']
+        : ['domain' => '', 'keywords' => []];
     $geo = gscReadJson(dossierGeoFile($dataDir, $host), []);
     if (($geo['host'] ?? '') !== $host) {
         $geo = [];
@@ -3209,6 +3294,9 @@ function dossierPack(string $dataDir, string $host): array
         'serpPacks' => $serpPacks,
         'serpError' => $serpError,
         'serpLocation' => $serpLocation,
+        'keywordMetrics' => $keywordMetrics,
+        'competitorGap' => $competitorGap,
+        'singlePage' => !empty(dossierHostPrefs($dataDir, $host)['singlePage']),
         'sources' => [
             'gsc' => $hasGsc && $totals !== [],
             'ga4' => $ga !== null,
@@ -3261,6 +3349,7 @@ function dossierStamps(string $dataDir, string $host): array
         'gbpId' => (string) ($gbp['placeId'] ?? $gbp['place']['placeId'] ?? ''),
         'serp' => (int) (gscReadJson(dossierSerpFile($dataDir, $host), [])['fetchedAt'] ?? 0),
         'geo' => (int) (gscReadJson(dossierGeoFile($dataDir, $host), [])['fetchedAt'] ?? 0),
+        'singlePage' => !empty(dossierHostPrefs($dataDir, $host)['singlePage']) ? 1 : 0,
         'tasks' => dossierTasksSig($host, $windows),
     ];
 }

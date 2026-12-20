@@ -431,7 +431,20 @@ function ersGrowthComparison(string $url, array $serp, array $pages, ?array $loc
         }
     }
 
+    $onpageByUrl = [];
+    foreach ($pages as $opRow) {
+        if (!is_array($opRow)) {
+            continue;
+        }
+        $normOp = ersGrowthNormUrl((string) ($opRow['url'] ?? ''));
+        if ($normOp !== '' && empty($opRow['error'])) {
+            $onpageByUrl[$normOp] = $opRow;
+        }
+    }
+
     $rivalRows = [];
+    $scores = [];
+    $wordsList = [];
     foreach ($rivalsRaw as $rival) {
         $rivalUrl = trim((string) ($rival['url'] ?? ''));
         if ($rivalUrl === '' || ersGrowthSameUrl($rivalUrl, $url)) {
@@ -445,19 +458,41 @@ function ersGrowthComparison(string $url, array $serp, array $pages, ?array $loc
             continue;
         }
         $rank = isset($rival['rank']) && is_numeric($rival['rank']) ? (int) $rival['rank'] : null;
+        $op = $onpageByUrl[ersGrowthNormUrl($rivalUrl)] ?? null;
+        $opScore = is_array($op) && isset($op['onpage_score']) && is_numeric($op['onpage_score'])
+            ? round((float) $op['onpage_score'], 1)
+            : null;
+        $opWords = is_array($op) && (int) ($op['plain_text_word_count'] ?? 0) > 0
+            ? (int) $op['plain_text_word_count']
+            : null;
+        if ($opScore !== null && count($scores) < 3) {
+            $scores[] = $opScore;
+        }
+        if ($opWords !== null && count($wordsList) < 3) {
+            $wordsList[] = $opWords;
+        }
+        $opH1List = is_array($op['h1'] ?? null) ? $op['h1'] : [];
         $rivalRows[] = [
             'role' => 'rival',
             'rank' => $rank,
             'rank_label' => $rank !== null && $rank > 0 ? '#' . $rank : '—',
             'domain' => $rivalDomain,
             'url' => $rivalUrl,
-            'title' => trim((string) ($rival['title'] ?? '')),
-            'description' => trim((string) ($rival['description'] ?? '')),
-            'onpage_score' => null,
-            'h1' => '',
-            'words' => null,
-            'schema' => [],
-            'errors' => [],
+            'title' => trim((string) ($rival['title'] ?? ($op['title'] ?? ''))),
+            'description' => trim((string) ($rival['description'] ?? ($op['description'] ?? ''))),
+            'onpage_score' => $opScore,
+            'h1' => isset($opH1List[0]) ? (string) $opH1List[0] : '',
+            'h2' => is_array($op['h2'] ?? null) ? array_slice($op['h2'], 0, 8) : [],
+            'h3' => is_array($op['h3'] ?? null) ? array_slice($op['h3'], 0, 6) : [],
+            'words' => $opWords,
+            'schema' => is_array($op['schema'] ?? null) ? $op['schema'] : [],
+            'internal_links' => is_array($op) ? ($op['internal_links'] ?? null) : null,
+            'load_time_ms' => is_array($op) ? ($op['load_time_ms'] ?? null) : null,
+            'rating' => $rival['rating'] ?? null,
+            'reviews' => $rival['reviews'] ?? null,
+            'sitelinks' => (int) ($rival['sitelinks'] ?? 0),
+            'faq_count' => (int) ($rival['faq_count'] ?? 0),
+            'errors' => is_array($op['errors'] ?? null) ? $op['errors'] : [],
         ];
         if (count($rivalRows) >= 5) {
             break;
@@ -470,7 +505,7 @@ function ersGrowthComparison(string $url, array $serp, array $pages, ?array $loc
     $ourPos = isset($serp['position']) && is_numeric($serp['position']) ? (int) $serp['position'] : null;
     if ($ourPos === null && is_array($ourSerp) && isset($ourSerp['rank']) && is_numeric($ourSerp['rank'])) {
         $candRank = (int) $ourSerp['rank'];
-        if ($candRank >= 1 && $candRank <= 10) {
+        if ($candRank >= 1 && $candRank <= 20) {
             $ourPos = $candRank;
         }
     }
@@ -485,13 +520,14 @@ function ersGrowthComparison(string $url, array $serp, array $pages, ?array $loc
     $oursRow = [
         'role' => 'ours',
         'rank' => $ourPos,
-        'rank_label' => $ourPos !== null && $ourPos <= 10 ? '#' . $ourPos : '>10',
+        'rank_label' => $ourPos !== null && $ourPos <= 20 ? '#' . $ourPos : '>20',
         'domain' => $host,
         'url' => $ourSerp['url'] ?? $url,
         'title' => $ourTitle,
         'description' => $ourDesc,
         'onpage_score' => null,
         'h1' => (string) ($local['h1'] ?? ''),
+        'h2' => is_array($local['h2'] ?? null) ? $local['h2'] : [],
         'words' => isset($local['words']) ? (int) $local['words'] : null,
         'schema' => is_array($local['schema'] ?? null) ? $local['schema'] : [],
         'errors' => ['HTML propio'],
@@ -510,16 +546,20 @@ function ersGrowthComparison(string $url, array $serp, array $pages, ?array $loc
             return ($a['role'] === 'ours' ? 0 : 1) <=> ($b['role'] === 'ours' ? 0 : 1);
         });
     } else {
-        // Si nuestro sitio está fuera del Top 5 (6..10 o >10), siempre va al final debajo del Top 5.
+        // Si nuestro sitio está fuera del Top 5 (6..20 o >20), siempre va al final debajo del Top 5.
         $rows = $rivalRows;
         $rows[] = $oursRow;
     }
 
+    $top3AvgScore = $scores !== [] ? round(array_sum($scores) / count($scores), 1) : null;
+    $top3AvgWords = $wordsList !== [] ? (int) round(array_sum($wordsList) / count($wordsList)) : null;
+
     return [
         'rows' => $rows,
         'own_score' => null,
-        'top3_avg_score' => null,
-        'pages' => [],
+        'top3_avg_score' => $top3AvgScore,
+        'top3_avg_words' => $top3AvgWords,
+        'pages' => $pages,
     ];
 }
 
@@ -713,9 +753,33 @@ function ersGrowthProbe(DataForSeoService $service, string $projectId, string $h
             $labelOut = $label;
         }
         $serp = $service->serp($projectId, $host, (string) $group['keyword'], $code, $force, $name);
+        $rivalUrls = [];
+        foreach (is_array($serp['competitors'] ?? null) ? $serp['competitors'] : [] as $comp) {
+            if (!is_array($comp)) {
+                continue;
+            }
+            $cUrl = trim((string) ($comp['url'] ?? ''));
+            $cDom = trim((string) ($comp['domain'] ?? ''));
+            if ($cUrl === '' || ($cDom !== '' && DataForSeoService::isAggregatorHost($cDom))) {
+                continue;
+            }
+            $rivalUrls[] = $cUrl;
+            if (count($rivalUrls) >= 3) {
+                break;
+            }
+        }
+        $onpagePages = [];
+        if ($rivalUrls !== []) {
+            try {
+                $opPack = $service->onpage($projectId, $rivalUrls, $force);
+                $onpagePages = is_array($opPack['pages'] ?? null) ? $opPack['pages'] : [];
+            } catch (Throwable) {
+                $onpagePages = [];
+            }
+        }
         foreach ($group['urls'] as $pageUrl) {
             $local = is_array($localByUrl[$pageUrl] ?? null) ? $localByUrl[$pageUrl] : [];
-            $comparison = ersGrowthComparison($pageUrl, $serp, [], $local);
+            $comparison = ersGrowthComparison($pageUrl, $serp, $onpagePages, $local);
             $byUrl[$pageUrl] = [
                 'keyword' => (string) $group['keyword'],
                 'locationCode' => $code,
@@ -723,8 +787,12 @@ function ersGrowthProbe(DataForSeoService $service, string $projectId, string $h
                 'locationLabel' => $label,
                 'position' => $serp['position'] ?? null,
                 'localPack' => !empty($serp['local_pack']),
-                'aiOverview' => is_array($serp['ai_overview'] ?? null) ? $serp['ai_overview'] : ['present' => false, 'excerpt' => '', 'cited' => false],
+                'localPackOursRank' => $serp['local_pack_ours_rank'] ?? null,
+                'localPackItems' => is_array($serp['local_pack_items'] ?? null) ? $serp['local_pack_items'] : [],
+                'aiOverview' => is_array($serp['ai_overview'] ?? null) ? $serp['ai_overview'] : ['present' => false, 'excerpt' => '', 'cited' => false, 'references' => []],
                 'peopleAlsoAsk' => array_values(array_slice(is_array($serp['people_also_ask'] ?? null) ? $serp['people_also_ask'] : [], 0, 8)),
+                'paaDetails' => is_array($serp['paa_details'] ?? null) ? $serp['paa_details'] : [],
+                'relatedSearches' => is_array($serp['related_searches'] ?? null) ? $serp['related_searches'] : [],
                 'competitors' => is_array($serp['competitors'] ?? null) ? $serp['competitors'] : [],
                 'organicTop' => is_array($serp['organic_top'] ?? null) ? $serp['organic_top'] : [],
                 'our' => $serp['our'] ?? null,
@@ -732,6 +800,7 @@ function ersGrowthProbe(DataForSeoService $service, string $projectId, string $h
                 'comparison' => [
                     'own_score' => $comparison['own_score'],
                     'top3_avg_score' => $comparison['top3_avg_score'],
+                    'top3_avg_words' => $comparison['top3_avg_words'] ?? null,
                     'rows' => $comparison['rows'],
                 ],
                 'fromCache' => !empty($serp['fromCache']),

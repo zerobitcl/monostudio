@@ -36,8 +36,8 @@ const SEO_AUDIT_REPO_TTL = 21600; // 6 h
 const SEO_AUDIT_REPO_BYTES = 110000;
 // Deja margen antes del corte del proxy (~60 s) para ensamblar y guardar el plan.
 const SEO_AUDIT_AI_BUDGET = 45;
-const SEO_AUDIT_VERSION = '2026.11.21-tuning';
-const SEO_AUDIT_PLAN_SCHEMA = '2026.12.11-carbon-unificado';
+const SEO_AUDIT_VERSION = '2026.12.20-golden-info';
+const SEO_AUDIT_PLAN_SCHEMA = '2026.12.20-golden-info';
 
 if ($seoAuditStandalone) {
     header('X-Content-Type-Options: nosniff');
@@ -1689,16 +1689,36 @@ function seoAuditSerpRows(array $dossier, array $pack): array
                 'domain' => $rDom,
                 'url' => $rUrl !== '' ? $rUrl : ('https://' . $rDom . '/'),
                 'title' => ersClip(trim((string) ($item['title'] ?? '')), 140),
-                'description' => ersClip(trim(preg_replace('/\s+/u', ' ', (string) ($item['description'] ?? '')) ?? ''), 160),
-                'h1' => '',
-                'words' => null,
+                'description' => ersClip(trim(preg_replace('/\s+/u', ' ', (string) ($item['description'] ?? '')) ?? ''), 180),
+                'onpageScore' => isset($item['onpage_score']) && is_numeric($item['onpage_score']) ? round((float) $item['onpage_score'], 1) : null,
+                'h1' => ersClip(trim((string) ($item['h1'] ?? '')), 120),
+                'h2' => is_array($item['h2'] ?? null) ? array_slice($item['h2'], 0, 6) : [],
+                'words' => isset($item['words']) && is_numeric($item['words']) && (int) $item['words'] > 0 ? (int) $item['words'] : null,
+                'schema' => is_array($item['schema'] ?? null) ? array_slice($item['schema'], 0, 8) : [],
+                'loadTimeMs' => isset($item['load_time_ms']) && is_numeric($item['load_time_ms']) ? (int) $item['load_time_ms'] : null,
+                'rating' => isset($item['rating']) && is_numeric($item['rating']) ? round((float) $item['rating'], 1) : null,
+                'reviews' => isset($item['reviews']) && is_numeric($item['reviews']) ? (int) $item['reviews'] : null,
+                'sitelinks' => (int) ($item['sitelinks'] ?? 0),
+                'faqCount' => (int) ($item['faq_count'] ?? 0),
             ];
         } else {
             if ($rivalsMap[$key]['description'] === '' && !empty($item['description'])) {
-                $rivalsMap[$key]['description'] = ersClip(trim(preg_replace('/\s+/u', ' ', (string) $item['description']) ?? ''), 160);
+                $rivalsMap[$key]['description'] = ersClip(trim(preg_replace('/\s+/u', ' ', (string) $item['description']) ?? ''), 180);
             }
             if ($rivalsMap[$key]['title'] === '' && !empty($item['title'])) {
                 $rivalsMap[$key]['title'] = ersClip(trim((string) $item['title']), 140);
+            }
+            if ($rivalsMap[$key]['h1'] === '' && !empty($item['h1'])) {
+                $rivalsMap[$key]['h1'] = ersClip(trim((string) $item['h1']), 120);
+            }
+            if ($rivalsMap[$key]['words'] === null && isset($item['words']) && (int) $item['words'] > 0) {
+                $rivalsMap[$key]['words'] = (int) $item['words'];
+            }
+            if ($rivalsMap[$key]['onpageScore'] === null && isset($item['onpage_score']) && is_numeric($item['onpage_score'])) {
+                $rivalsMap[$key]['onpageScore'] = round((float) $item['onpage_score'], 1);
+            }
+            if ($rivalsMap[$key]['schema'] === [] && !empty($item['schema']) && is_array($item['schema'])) {
+                $rivalsMap[$key]['schema'] = array_slice($item['schema'], 0, 8);
             }
         }
     };
@@ -1736,13 +1756,13 @@ function seoAuditSerpRows(array $dossier, array $pack): array
     $ourPos = isset($pack['position']) && is_numeric($pack['position']) ? (int) $pack['position'] : null;
     if ($ourPos === null && isset($oursExisting['rank']) && is_numeric($oursExisting['rank'])) {
         $cand = (int) $oursExisting['rank'];
-        if ($cand >= 1 && $cand <= 10) {
+        if ($cand >= 1 && $cand <= 20) {
             $ourPos = $cand;
         }
     }
     if ($ourPos === null && isset($ourPack['rank']) && is_numeric($ourPack['rank'])) {
         $cand = (int) $ourPack['rank'];
-        if ($cand >= 1 && $cand <= 10) {
+        if ($cand >= 1 && $cand <= 20) {
             $ourPos = $cand;
         }
     }
@@ -1750,6 +1770,8 @@ function seoAuditSerpRows(array $dossier, array $pack): array
     $ourTitle = trim((string) ($ourPack['title'] ?? ($oursExisting['title'] ?? ($domRow['title'] ?? ''))));
     $ourDesc = trim((string) ($ourPack['description'] ?? ($oursExisting['description'] ?? ($domRow['meta'] ?? ''))));
     $ourH1 = trim((string) ($oursExisting['h1'] ?? ($domRow['h1'] ?? '')));
+    $ourH2 = is_array($domRow['h2List'] ?? null) ? array_slice($domRow['h2List'], 0, 6) : [];
+    $ourSchemas = is_array($domRow['schemas'] ?? null) ? array_slice($domRow['schemas'], 0, 8) : [];
     $ourWords = isset($oursExisting['words']) && is_numeric($oursExisting['words'])
         ? (int) $oursExisting['words']
         : (isset($domRow['mainWordCount']) || isset($domRow['wordCount'])
@@ -1759,13 +1781,16 @@ function seoAuditSerpRows(array $dossier, array $pack): array
     $oursRow = [
         'role' => 'ours',
         'rank' => $ourPos,
-        'rankLabel' => ($ourPos !== null && $ourPos >= 1 && $ourPos <= 10) ? '#' . $ourPos : '>10',
+        'rankLabel' => ($ourPos !== null && $ourPos >= 1 && $ourPos <= 20) ? '#' . $ourPos : '>20',
         'domain' => $host !== '' ? $host : gscSanitizeHost($ourUrl),
         'url' => $ourUrl,
         'title' => ersClip($ourTitle, 140),
-        'description' => ersClip(preg_replace('/\s+/u', ' ', $ourDesc) ?? $ourDesc, 160),
-        'h1' => ersClip($ourH1, 100),
+        'description' => ersClip(preg_replace('/\s+/u', ' ', $ourDesc) ?? $ourDesc, 180),
+        'onpageScore' => null,
+        'h1' => ersClip($ourH1, 120),
+        'h2' => $ourH2,
         'words' => $ourWords,
+        'schema' => $ourSchemas,
     ];
 
     if ($ourPos !== null && $ourPos >= 1 && $ourPos <= 5) {
@@ -2661,7 +2686,7 @@ function seoAuditUnifiedContext(array $dossier): array
     $gaCtx = 'sin_datos';
     $ga = is_array($dossier['ga'] ?? null) ? $dossier['ga'] : null;
     if (!empty($sources['ga4']) && is_array($ga)) {
-        $sessions = (int) ($ga['totals']['sessions'] ?? 0);
+        $sessions = (int) ($ga['current']['sessions'] ?? $ga['totals']['sessions'] ?? 0);
         $prevSessions = (int) ($ga['previous']['sessions'] ?? 0);
         $orgSessions = (int) ($ga['organic']['sessions'] ?? 0);
         $keyEvents = (int) ($ga['keyEvents'] ?? 0);
@@ -2739,9 +2764,11 @@ function seoAuditUnifiedContext(array $dossier): array
         $missingNotes['ga4'] = $gaMsg !== '' ? $gaMsg : 'Propiedad GA4 pendiente de vincular en Host';
     }
 
-    // 3. DataForSEO (SERP & Competencia)
+    // 3. DataForSEO (SERP, Local Pack, AI Overview Citations, Rival On-Page, Search Volume & Keyword Gap)
     $serpCtx = 'sin_datos';
     $serpPacks = seoAuditSerpPacks($dossier);
+    $kwMetrics = is_array($dossier['keywordMetrics'] ?? null) ? $dossier['keywordMetrics'] : [];
+    $compGap = is_array($dossier['competitorGap'] ?? null) ? $dossier['competitorGap'] : ['domain' => '', 'keywords' => []];
     if ($serpPacks !== []) {
         $cuts = [];
         foreach (array_slice($serpPacks, 0, 3) as $pack) {
@@ -2753,13 +2780,33 @@ function seoAuditUnifiedContext(array $dossier): array
                 if (($r['role'] ?? '') === 'ours' && $oursRow === null) {
                     $oursRow = $r;
                 } elseif (($r['role'] ?? '') === 'rival' && count($rivalRows) < 5) {
-                    $rivalRows[] = [
+                    $entry = [
                         'dominio' => (string) ($r['domain'] ?? ''),
                         'posicion' => $r['rank'] ?? null,
                         'url' => (string) ($r['url'] ?? ''),
-                        'title' => ersClip((string) ($r['title'] ?? ''), 100),
-                        'descripcion' => ersClip((string) ($r['description'] ?? ''), 120),
+                        'title' => ersClip((string) ($r['title'] ?? ''), 120),
+                        'descripcion' => ersClip((string) ($r['description'] ?? ''), 140),
                     ];
+                    if (($r['h1'] ?? '') !== '') {
+                        $entry['h1'] = (string) $r['h1'];
+                    }
+                    if (!empty($r['h2'])) {
+                        $entry['h2'] = array_slice((array) $r['h2'], 0, 5);
+                    }
+                    if (($r['words'] ?? null) !== null) {
+                        $entry['palabras'] = (int) $r['words'];
+                    }
+                    if (!empty($r['schema'])) {
+                        $entry['schema'] = array_slice((array) $r['schema'], 0, 6);
+                    }
+                    if (($r['onpageScore'] ?? null) !== null) {
+                        $entry['onpage_score'] = $r['onpageScore'];
+                    }
+                    if (($r['rating'] ?? null) !== null) {
+                        $entry['rating_serp'] = $r['rating'];
+                        $entry['resenas_serp'] = $r['reviews'] ?? null;
+                    }
+                    $rivalRows[] = $entry;
                 }
             }
             $paa = [];
@@ -2769,21 +2816,37 @@ function seoAuditUnifiedContext(array $dossier): array
                     $paa[] = $qt;
                 }
             }
+            $aiRefs = [];
+            foreach (array_slice(is_array($aio['references'] ?? null) ? $aio['references'] : [], 0, 5) as $ref) {
+                if (is_array($ref) && (($ref['domain'] ?? '') !== '' || ($ref['url'] ?? '') !== '')) {
+                    $aiRefs[] = [
+                        'dominio' => (string) ($ref['domain'] ?? ''),
+                        'url' => (string) ($ref['url'] ?? ''),
+                        'titulo' => (string) ($ref['title'] ?? ''),
+                    ];
+                }
+            }
             $cuts[] = [
                 'keyword' => (string) ($pack['keyword'] ?? ''),
                 'ubicacion' => (string) (($pack['locationLabel'] ?? '') !== '' ? $pack['locationLabel'] : ($pack['locationName'] ?? 'Chile')),
                 'url_objetivo' => (string) ($pack['path'] ?? '/'),
-                'posicion_organica' => ($pack['position'] ?? null) !== null ? (int) $pack['position'] : 'fuera_top_10',
+                'posicion_organica' => ($pack['position'] ?? null) !== null ? (int) $pack['position'] : 'fuera_top_20',
                 'local_pack_maps' => !empty($pack['localPack']),
+                'local_pack_posicion_propia' => $pack['localPackOursRank'] ?? null,
+                'local_pack_competidores' => array_slice(is_array($pack['localPackItems'] ?? null) ? $pack['localPackItems'] : [], 0, 4),
                 'ai_overview' => [
                     'presente' => !empty($aio['present']),
                     'cita_al_sitio' => seoAuditSerpCited($dossier, $pack),
-                    'extracto' => DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 220),
+                    'extracto' => DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 240),
+                    'fuentes_citadas' => $aiRefs,
                 ],
                 'people_also_ask' => $paa,
+                'busquedas_relacionadas' => array_slice(is_array($pack['relatedSearches'] ?? null) ? $pack['relatedSearches'] : [], 0, 8),
                 'onpage_propio' => [
                     'palabras' => $oursRow['words'] ?? null,
-                    'h1' => ersClip((string) ($oursRow['h1'] ?? ''), 90),
+                    'h1' => ersClip((string) ($oursRow['h1'] ?? ''), 100),
+                    'h2' => is_array($oursRow['h2'] ?? null) ? array_slice($oursRow['h2'], 0, 5) : [],
+                    'schema' => is_array($oursRow['schema'] ?? null) ? array_slice($oursRow['schema'], 0, 6) : [],
                 ],
                 'competidores_top5' => $rivalRows,
             ];
@@ -2791,6 +2854,8 @@ function seoAuditUnifiedContext(array $dossier): array
         $serpCtx = [
             'estado' => 'conectado',
             'cortes' => $cuts,
+            'metricas_keywords_chile' => array_values(array_slice($kwMetrics, 0, 18)),
+            'brecha_keywords_rival_lider' => !empty($compGap['keywords']) ? $compGap : 'sin_datos',
         ];
     } else {
         $missing[] = 'dataforseo';
@@ -2886,6 +2951,7 @@ function seoAuditUnifiedContext(array $dossier): array
     return [
         'sitio' => $host,
         'cliente' => (string) ($dossier['client']['name'] ?? $host),
+        'arquitectura_single_page' => !empty($dossier['singlePage']),
         'fuentes_sin_datos' => $missing,
         'detalle_fuentes_sin_datos' => $missingNotes,
         'gsc' => $gscCtx,
@@ -2904,8 +2970,455 @@ function seoAuditUnifiedContext(array $dossier): array
     ];
 }
 
+function seoAuditComputeHealth(array $dossier, array $allFindings): array
+{
+    $search = is_array($dossier['search'] ?? null) ? $dossier['search'] : [];
+    $kw = is_array($dossier['keywords'] ?? null) ? $dossier['keywords'] : [];
+    $critCount = 0;
+    foreach ($allFindings as $f) {
+        if (is_array($f) && (int) ($f['severity'] ?? 0) >= 3) {
+            $critCount++;
+        }
+    }
+    $health = ersComputeSeoStars([
+        'available' => !empty($dossier['sources']['gsc']),
+        'clicks' => (int) ($search['clicks'] ?? 0),
+        'deltaClicks' => (int) ($search['clicksDelta'] ?? 0),
+        'critical' => $critCount,
+        'notIndexed' => (int) ($dossier['inventory']['notIndexed'] ?? 0),
+        'potentialClicks' => (int) ($kw['summary']['potentialClicks'] ?? 0),
+        'mapsDown' => (($dossier['gbp']['businessStatus'] ?? 'OPERATIONAL') !== 'OPERATIONAL' && !empty($dossier['gbp']['ok'])),
+    ]);
+    $health['critical'] = $critCount;
+    return $health;
+}
+
 /**
- * Prompt Cursor: especificación técnica de producción lista para ejecutar en Cursor Agent.
+ * Info de Oro para Antigravity: telemetría verificada 100% real de las 5 APIs + reglas de arquitectura.
+ * Evita recetas de código a ciegas; le entrega a Antigravity la verdad externa exacta para cruzar con el repo local.
+ */
+function seoAuditBuildGoldenInfo(
+    array $dossier,
+    array $findings,
+    array $health,
+    string $focus = 'integral',
+    ?array $insights = null
+): string {
+    $host = (string) ($dossier['host'] ?? '');
+    if ($host === '' || empty($dossier['ok'])) {
+        return '';
+    }
+    $focus = seoAuditNormalizeFocus($focus);
+    $clientName = (string) ($dossier['client']['name'] ?? $host);
+    $singlePage = !empty($dossier['singlePage']);
+    $sources = is_array($dossier['sources'] ?? null) ? $dossier['sources'] : [];
+    $freshness = is_array($dossier['freshness'] ?? null) ? $dossier['freshness'] : [];
+    $kwMetrics = is_array($dossier['keywordMetrics'] ?? null) ? $dossier['keywordMetrics'] : [];
+    $compGap = is_array($dossier['competitorGap'] ?? null) ? $dossier['competitorGap'] : ['domain' => '', 'keywords' => []];
+
+    $fmtAge = static function (int $ts): string {
+        if ($ts <= 0) {
+            return 'sin sello';
+        }
+        $diff = max(0, time() - $ts);
+        if ($diff < 3600) {
+            return 'hace ' . max(1, (int) round($diff / 60)) . 'm';
+        }
+        if ($diff < 86400) {
+            return 'hace ' . (int) round($diff / 3600) . 'h';
+        }
+        return 'hace ' . (int) round($diff / 86400) . 'd (' . gmdate('Y-m-d', $ts) . ')';
+    };
+
+    $kwMetaStr = static function (string $query) use ($kwMetrics): string {
+        $key = function_exists('mb_strtolower') ? mb_strtolower(trim($query), 'UTF-8') : strtolower(trim($query));
+        $m = $kwMetrics[$key] ?? null;
+        if (!is_array($m)) {
+            return '';
+        }
+        $bits = [];
+        if (($m['volume'] ?? null) !== null) {
+            $bits[] = 'vol Chile ' . $m['volume'] . '/mes';
+        }
+        if (($m['cpc'] ?? null) !== null && (float) $m['cpc'] > 0) {
+            $bits[] = 'CPC US$' . $m['cpc'];
+        }
+        if (($m['difficulty'] ?? null) !== null) {
+            $bits[] = 'KD ' . $m['difficulty'] . '/100';
+        }
+        if (($m['intent'] ?? '') !== '') {
+            $bits[] = 'intención ' . $m['intent'];
+        }
+        return $bits !== [] ? ' [' . implode(' · ', $bits) . ']' : '';
+    };
+
+    $focusLabel = match ($focus) {
+        'seo' => 'Foco Tráfico Orgánico (SEO Técnico + IA / GEO)',
+        'cro' => 'Foco Conversión Comercial (CRO + Leads WhatsApp/Llamadas/Formularios)',
+        default => 'Foco Integral (SEO + IA / GEO + Conversión Comercial)',
+    };
+    $stars = (int) ($health['stars'] ?? 0);
+    $starIcons = $stars > 0 ? str_repeat('★', $stars) . str_repeat('☆', max(0, 5 - $stars)) : 'Sin calificar';
+    $archRule = $singlePage
+        ? '**ARQUITECTURA ONE-PAGE ESTRICTA:** Este sitio opera exclusivamente en una sola página principal (`index.html` / `/`). **PROHIBIDO** proponer o crear nuevas landings internas, páginas por comuna o rutas secundarias. Toda optimización SEO, GEO y CRO debe concentrarse en el `index` único.'
+        : '**ARQUITECTURA ABIERTA:** Se permite optimizar URLs existentes y, solo si la demanda real medida en GSC / DataForSEO lo justifica con claridad, proponer secciones nuevas o páginas específicas.';
+
+    $out = [];
+    $out[] = "# INFO DE ORO (TELEMETRÍA VERIFICADA) — {$host}\n"
+        . "- **Cliente / Proyecto:** {$clientName} (`https://{$host}/`)\n"
+        . "- **Estado de Salud ERS:** {$starIcons} ({$stars}/5) — " . (string) ($health['label'] ?? '') . ' · ' . (string) ($health['advice'] ?? '') . "\n"
+        . "- **Modo Operativo:** {$focusLabel}\n"
+        . "- {$archRule}\n\n"
+        . "## Misión para Antigravity\n"
+        . "Tienes acceso directo al **100% del código fuente actual en este repositorio**. Este documento NO es una receta a ciegas: es la **telemetría privada verificada de nuestras APIs externas** (lo único que no puedes ver desde el repo).\n"
+        . "1. **Cruza esta evidencia real contra el código completo del repositorio local.** Si alguna alerta del HTML publicado ya fue corregida en el código local (deploy pendiente), descártala.\n"
+        . "2. **Dame los lineamientos estratégicos priorizados por retorno real** (o ejecútalos si te lo pido) respetando las queries marcadas como `PROTEGER`.\n"
+        . "3. **Stack nativo obligatorio:** HTML5 semántico (un solo `<h1>`, jerarquía `<h2>`→`<h3>` limpia), CSS3 nativo mobile-first, Vanilla JS modular y PHP puro cuando aplique. Cero frameworks pesados, cero plugins WP, cero datos o NAP inventados.";
+
+    // Síntesis ejecutiva previa de Gemini (si existe), claramente marcada como lectura orientativa
+    $diag = is_array($insights) ? trim((string) ($insights['diagnostico_ejecutivo'] ?? $insights['resumenSimple'] ?? '')) : '';
+    if ($diag !== '') {
+        $verdictTag = (($insights['veredicto'] ?? '') === 'mantener') ? 'MANTENER (NO TOCAR LO QUE YA RINDE)' : 'INTERVENIR CON PRECISIÓN';
+        $out[] = "## Síntesis Ejecutiva Previa (ERS · Veredicto: {$verdictTag})\n" . $diag;
+    }
+
+    // 1. Matriz de estado de APIs
+    $serpPacks = seoAuditSerpPacks($dossier);
+    $apiLines = [
+        '## 1. Matriz de Conexión y Frescura de APIs',
+        '- **Google Search Console (GSC):** ' . (!empty($sources['gsc']) ? 'CONECTADA (' . $fmtAge((int) ($freshness['gsc']['updatedAt'] ?? 0)) . ')' : 'SIN DATOS (no inventar clics ni queries)'),
+        '- **Google Analytics 4 (GA4):** ' . (!empty($sources['ga4'])
+            ? 'CONECTADA (' . $fmtAge((int) ($freshness['ga4']['updatedAt'] ?? 0)) . ') · Eventos clave de contacto: ' . (!empty($sources['keyEvents']) ? 'INSTRUMENTADOS' : 'NO CONFIGURADOS AÚN (0 eventos = falta medición, NO falla de diseño)')
+            : 'SIN VINCULAR' . (($dossier['gaMeta']['message'] ?? '') !== '' ? ' (' . $dossier['gaMeta']['message'] . ')' : '') . ' — no asumir tasa de conversión'),
+        '- **DataForSEO (SERP + Rivales On-Page + Volumen):** ' . ($serpPacks !== []
+            ? 'CONECTADA (' . count($serpPacks) . ' corte(s) SERP en `' . ((string) ($dossier['serpLocation']['label'] ?: ($dossier['serpLocation']['name'] ?: 'Chile'))) . '`)'
+            : 'SIN DATOS SERP' . (($dossier['serpError'] ?? '') !== '' ? ' (' . $dossier['serpError'] . ')' : '')),
+        '- **Google Business Profile / Maps:** ' . (!empty($sources['gbp'])
+            ? 'CONECTADA (' . $fmtAge((int) ($freshness['gbp']['updatedAt'] ?? 0)) . ')'
+            : 'SIN FICHA VINCULADA — prohibido inventar dirección, rating o reseñas locales'),
+        '- **PageSpeed Insights (CWV):** ' . (!empty($sources['psi'])
+            ? 'CONECTADA (' . $fmtAge((int) ($freshness['psi']['updatedAt'] ?? 0)) . ')'
+            : 'SIN MEDICIÓN EN CACHÉ'),
+        '- **HTML Scrapeado en Producción:** ' . ((int) ($dossier['domProgress']['done'] ?? 0)) . '/' . ((int) ($dossier['domProgress']['total'] ?? 0)) . ' URLs (' . $fmtAge((int) ($freshness['dom']['updatedAt'] ?? 0)) . ')',
+    ];
+    $out[] = implode("\n", $apiLines);
+
+    // 2. Search Console
+    if (!empty($sources['gsc'])) {
+        $s = is_array($dossier['search'] ?? null) ? $dossier['search'] : [];
+        $kw = is_array($dossier['keywords'] ?? null) ? $dossier['keywords'] : [];
+        $buckets = is_array($kw['buckets'] ?? null) ? $kw['buckets'] : [];
+        $kwSum = is_array($kw['summary'] ?? null) ? $kw['summary'] : [];
+        $w = is_array($dossier['windows'] ?? null) ? $dossier['windows'] : [];
+
+        $gscBlock = [];
+        $gscBlock[] = '## 2. Google Search Console (Demanda Orgánica Real)';
+        $gscBlock[] = '- **Ventana 28d (' . ($w['start'] ?? '') . ' a ' . ($w['end'] ?? '') . '):** '
+            . (int) ($s['clicks'] ?? 0) . ' clics (Δ ' . ((int) ($s['clicksDelta'] ?? 0) >= 0 ? '+' : '') . (int) ($s['clicksDelta'] ?? 0) . ') · '
+            . (int) ($s['impressions'] ?? 0) . ' impresiones (Δ ' . ((int) ($s['impressionsDelta'] ?? 0) >= 0 ? '+' : '') . (int) ($s['impressionsDelta'] ?? 0) . ') · '
+            . 'CTR ' . round(((float) ($s['ctr'] ?? 0)) * 100, 2) . '% · '
+            . 'Posición media ' . round((float) ($s['position'] ?? 0), 1);
+        if ($kwSum !== []) {
+            $gscBlock[] = '- **Estructura de demanda:** ' . (int) ($kwSum['queries'] ?? 0) . ' queries visibles · '
+                . round(((float) ($kwSum['brandShare'] ?? 0)) * 100) . '% clics de marca · '
+                . '+' . (int) ($kwSum['potentialClicks'] ?? 0) . ' clics recuperables estimados en pos 4–20 / bajo CTR.';
+        }
+        $devs = [];
+        foreach (is_array($dossier['devices'] ?? null) ? $dossier['devices'] : [] as $dv) {
+            if (is_array($dv) && ($dv['name'] ?? '') !== '') {
+                $dImpr = (int) ($dv['impressions'] ?? 0);
+                $dClicks = (int) ($dv['clicks'] ?? 0);
+                $dCtr = $dImpr > 0 ? round(($dClicks / $dImpr) * 100, 1) : 0;
+                $devs[] = ucfirst(strtolower((string) $dv['name'])) . ": {$dClicks} clics / {$dImpr} imp (CTR {$dCtr}%)";
+            }
+        }
+        if ($devs !== []) {
+            $gscBlock[] = '- **Dispositivos:** ' . implode(' · ', $devs);
+        }
+
+        // Top Queries a PROTEGER
+        $topRows = array_slice(is_array($buckets['top'] ?? null) ? $buckets['top'] : [], 0, 12);
+        if ($topRows !== []) {
+            $gscBlock[] = "\n### Queries Principales (PROTEGER las que ya traen clics)";
+            foreach ($topRows as $r) {
+                if (!is_array($r) || trim((string) ($r['q'] ?? '')) === '') {
+                    continue;
+                }
+                $q = (string) $r['q'];
+                $cl = (int) ($r['clicks'] ?? 0);
+                $im = (int) ($r['impressions'] ?? 0);
+                $pos = round((float) ($r['position'] ?? 0), 1);
+                $tag = $cl > 0 ? '[PROTEGER] ' : '';
+                $gscBlock[] = "- {$tag}«{$q}» — {$cl} clics · {$im} imp · pos {$pos}" . $kwMetaStr($q);
+            }
+        }
+
+        // Oportunidades Striking Distance + Low CTR
+        $oppRows = [];
+        $seenOpp = [];
+        foreach (array_merge($buckets['striking'] ?? [], $buckets['lowCtr'] ?? []) as $r) {
+            if (!is_array($r)) {
+                continue;
+            }
+            $q = trim((string) ($r['q'] ?? ''));
+            if ($q === '' || isset($seenOpp[strtolower($q)])) {
+                continue;
+            }
+            $seenOpp[strtolower($q)] = true;
+            $oppRows[] = $r;
+            if (count($oppRows) >= 14) {
+                break;
+            }
+        }
+        if ($oppRows !== []) {
+            $gscBlock[] = "\n### Oportunidades de Crecimiento Rápido (Posición 4–20 y Bajo CTR)";
+            foreach ($oppRows as $r) {
+                $q = (string) $r['q'];
+                $pPath = dossierNormPath((string) ($r['page'] ?? '/'));
+                $cl = (int) ($r['clicks'] ?? 0);
+                $im = (int) ($r['impressions'] ?? 0);
+                $ctr = round(((float) ($r['ctr'] ?? 0)) * 100, 1);
+                $pos = round((float) ($r['position'] ?? 0), 1);
+                $gain = (int) ($r['gain'] ?? $r['ctrGain'] ?? 0);
+                $gscBlock[] = "- «{$q}» en `{$pPath}` — pos {$pos} · {$im} imp · {$cl} clics (CTR {$ctr}%) · potencial +{$gain} clics" . $kwMetaStr($q);
+            }
+        }
+
+        // Canibalización / Caídas si existen
+        $cann = array_slice(is_array($buckets['cannibal'] ?? null) ? $buckets['cannibal'] : [], 0, 3);
+        if ($cann !== []) {
+            $gscBlock[] = "\n### Canibalización Detectada";
+            foreach ($cann as $cRow) {
+                if (!is_array($cRow)) {
+                    continue;
+                }
+                $cUrls = [];
+                foreach (array_slice(is_array($cRow['pages'] ?? null) ? $cRow['pages'] : [], 0, 3) as $cp) {
+                    $cUrls[] = '`' . dossierNormPath(is_array($cp) ? (string) ($cp['url'] ?? $cp['page'] ?? '') : (string) $cp) . '`';
+                }
+                $gscBlock[] = '- «' . (string) ($cRow['q'] ?? '') . '» repartida entre ' . implode(' vs ', $cUrls);
+            }
+        }
+        $out[] = implode("\n", $gscBlock);
+    }
+
+    // 3. DataForSEO 100%
+    if ($serpPacks !== []) {
+        $dfsBlock = ['## 3. Inteligencia Competitiva DataForSEO (SERP, Mapa, IA y Radiografía On-Page Rivales)'];
+        foreach (array_slice($serpPacks, 0, 3) as $idx => $pack) {
+            $n = $idx + 1;
+            $kwStr = (string) ($pack['keyword'] ?? '');
+            $locStr = (string) (($pack['locationLabel'] ?? '') !== '' ? $pack['locationLabel'] : ($pack['locationName'] ?? 'Chile'));
+            $posVal = ($pack['position'] ?? null) !== null ? '#' . (int) $pack['position'] : 'Fuera del Top 20';
+            $aio = is_array($pack['aiOverview'] ?? null) ? $pack['aiOverview'] : [];
+            $cited = seoAuditSerpCited($dossier, $pack);
+
+            $dfsBlock[] = "\n### Corte SERP {$n}: «{$kwStr}» en {$locStr}" . $kwMetaStr($kwStr);
+            $dfsBlock[] = "- **Posición orgánica actual:** {$posVal} (URL objetivo: `" . (string) ($pack['path'] ?? '/') . "`)";
+
+            // Local Pack Maps
+            $lpItems = is_array($pack['localPackItems'] ?? null) ? $pack['localPackItems'] : [];
+            if (!empty($pack['localPack'])) {
+                $oursLp = ($pack['localPackOursRank'] ?? null) !== null ? 'Sí (#' . (int) $pack['localPackOursRank'] . ')' : 'No aparecemos en el Top Pack';
+                $dfsBlock[] = "- **Local Pack (Google Maps en SERP):** Presente · Nuestra presencia: {$oursLp}";
+                foreach (array_slice($lpItems, 0, 3) as $lp) {
+                    if (!is_array($lp)) {
+                        continue;
+                    }
+                    $lpRating = ($lp['rating'] ?? null) !== null ? $lp['rating'] . '★' : 'sin rating';
+                    $lpRevs = ($lp['reviews'] ?? null) !== null ? $lp['reviews'] . ' reseñas' : '0 reseñas';
+                    $lpDom = ($lp['domain'] ?? '') !== '' ? ' (' . $lp['domain'] . ')' : '';
+                    $dfsBlock[] = '  - Maps #' . (int) ($lp['rank'] ?? 0) . ': **' . (string) ($lp['title'] ?? '') . "**{$lpDom} — {$lpRating}, {$lpRevs}";
+                }
+            } else {
+                $dfsBlock[] = '- **Local Pack (Google Maps en SERP):** No se dispara para esta búsqueda';
+            }
+
+            // AI Overview + Referencias citadas
+            if (!empty($aio['present'])) {
+                $dfsBlock[] = '- **AI Overview (Respuesta IA de Google):** Presente · ¿Cita a nuestro sitio?: ' . ($cited ? 'SÍ' : 'NO');
+                $cleanEx = DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 280);
+                if ($cleanEx !== '') {
+                    $dfsBlock[] = '  - Extracto IA: «' . $cleanEx . '»';
+                }
+                $refs = is_array($aio['references'] ?? null) ? $aio['references'] : [];
+                if ($refs !== []) {
+                    $refStrs = [];
+                    foreach (array_slice($refs, 0, 5) as $ref) {
+                        if (is_array($ref)) {
+                            $refStrs[] = ((string) ($ref['domain'] ?? '')) . (($ref['url'] ?? '') !== '' ? ' (' . $ref['url'] . ')' : '');
+                        }
+                    }
+                    if ($refStrs !== []) {
+                        $dfsBlock[] = '  - **Fuentes citadas por Google IA:** ' . implode(' · ', $refStrs);
+                    }
+                }
+            } else {
+                $dfsBlock[] = '- **AI Overview:** No presente en esta query';
+            }
+
+            // Comparativa On-Page propia vs Top Rivales
+            $rows = seoAuditSerpRows($dossier, $pack);
+            if ($rows !== []) {
+                $dfsBlock[] = '- **Radiografía On-Page (Nosotros vs Líderes del SERP):**';
+                foreach ($rows as $r) {
+                    $isOurs = ($r['role'] ?? '') === 'ours';
+                    $prefix = $isOurs
+                        ? '  - **[NOSOTROS ' . ($r['rankLabel'] ?? '>20') . ']** `' . ($r['domain'] ?? '') . '`'
+                        : '  - **[RIVAL ' . ($r['rankLabel'] ?? '—') . ']** `' . ($r['domain'] ?? '') . '` (' . ($r['url'] ?? '') . ')';
+                    $metaBits = [];
+                    if (($r['words'] ?? null) !== null) {
+                        $metaBits[] = (int) $r['words'] . ' palabras';
+                    }
+                    if (($r['onpageScore'] ?? null) !== null) {
+                        $metaBits[] = 'OnPage ' . $r['onpageScore'] . '/100';
+                    }
+                    if (($r['rating'] ?? null) !== null) {
+                        $metaBits[] = 'RichSnippet ' . $r['rating'] . '★ (' . (int) ($r['reviews'] ?? 0) . ')';
+                    }
+                    if (!empty($r['schema'])) {
+                        $metaBits[] = 'Schema: ' . implode(',', (array) $r['schema']);
+                    }
+                    $line = $prefix . ($metaBits !== [] ? ' — ' . implode(' · ', $metaBits) : '');
+                    $line .= "\n    - Title: «" . (string) ($r['title'] ?? '—') . '»';
+                    if (($r['h1'] ?? '') !== '') {
+                        $line .= "\n    - H1: «" . (string) $r['h1'] . '»';
+                    }
+                    if (!empty($r['h2'])) {
+                        $line .= "\n    - H2 principales: " . implode(' | ', array_slice((array) $r['h2'], 0, 5));
+                    }
+                    if (!$isOurs && ($r['description'] ?? '') !== '') {
+                        $line .= "\n    - Snippet SERP: «" . (string) $r['description'] . '»';
+                    }
+                    $dfsBlock[] = $line;
+                }
+            }
+
+            // PAA & Related Searches
+            $paa = array_slice(is_array($pack['peopleAlsoAsk'] ?? null) ? $pack['peopleAlsoAsk'] : [], 0, 6);
+            if ($paa !== []) {
+                $qList = [];
+                foreach ($paa as $q) {
+                    $qt = trim(is_array($q) ? (string) ($q['question'] ?? $q['title'] ?? '') : (string) $q);
+                    if ($qt !== '') {
+                        $qList[] = '«' . $qt . '»';
+                    }
+                }
+                if ($qList !== []) {
+                    $dfsBlock[] = '- **People Also Ask (Preguntas reales en Google):** ' . implode(' · ', $qList);
+                }
+            }
+            $rels = array_slice(is_array($pack['relatedSearches'] ?? null) ? $pack['relatedSearches'] : [], 0, 8);
+            if ($rels !== []) {
+                $dfsBlock[] = '- **Búsquedas Relacionadas (Entidades semánticas Google):** ' . implode(' · ', $rels);
+            }
+        }
+
+        // Competitor Keyword Gap
+        $gapKws = is_array($compGap['keywords'] ?? null) ? $compGap['keywords'] : [];
+        if ($gapKws !== [] && ($compGap['domain'] ?? '') !== '') {
+            $dfsBlock[] = "\n### Brecha de Keywords en Chile del Competidor Directo (`" . $compGap['domain'] . "`)";
+            foreach (array_slice($gapKws, 0, 10) as $gk) {
+                if (!is_array($gk)) {
+                    continue;
+                }
+                $volBit = ($gk['volume'] ?? null) !== null ? $gk['volume'] . ' búsq/mes' : 'vol s/d';
+                $cpcBit = ($gk['cpc'] ?? null) !== null && (float) $gk['cpc'] > 0 ? ' · CPC US$' . $gk['cpc'] : '';
+                $kdBit = ($gk['difficulty'] ?? null) !== null ? ' · KD ' . $gk['difficulty'] : '';
+                $intBit = ($gk['intent'] ?? '') !== '' ? ' · ' . $gk['intent'] : '';
+                $dfsBlock[] = '- «' . (string) ($gk['keyword'] ?? '') . '» — Rival #' . (int) ($gk['rival_position'] ?? 0) . " ({$volBit}{$cpcBit}{$kdBit}{$intBit})";
+            }
+        }
+        $out[] = implode("\n", $dfsBlock);
+    }
+
+    // 4. Google Analytics 4
+    $ga = is_array($dossier['ga'] ?? null) ? $dossier['ga'] : null;
+    if (!empty($sources['ga4']) && is_array($ga)) {
+        $sess = (int) ($ga['current']['sessions'] ?? $ga['totals']['sessions'] ?? 0);
+        $prevSess = (int) ($ga['previous']['sessions'] ?? 0);
+        $orgSess = (int) ($ga['organic']['sessions'] ?? 0);
+        $engRate = round(((float) ($ga['current']['engagementRate'] ?? 0)) * 100, 1);
+        $hasKE = !empty($sources['keyEvents']);
+        $contacts = (int) ($ga['contacts'] ?? 0);
+        $keyEvents = (int) ($ga['keyEvents'] ?? 0);
+        $bd = is_array($ga['contactBreakdown'] ?? null) ? $ga['contactBreakdown'] : [];
+
+        $gaBlock = [
+            '## 4. Google Analytics 4 (Tráfico y Conversión Real)',
+            "- **Sesiones 28d:** {$sess} (período previo: {$prevSess}) · **Sesiones Orgánicas:** {$orgSess} · **Engagement Rate:** {$engRate}%",
+        ];
+        if (!$hasKE) {
+            $gaBlock[] = '- **Estado de Conversión:** ⚠️ **GA4 NO TIENE EVENTOS CLAVE DE CONTACTO INSTRUMENTADOS** (`click_whatsapp`, `phone_click`, `generate_lead`). Cualquier `0` en contactos refleja falta de tracking, NO falta de interés del usuario. Priorizar instrumentar estos eventos en Vanilla JS (`gtag`).';
+        } else {
+            $leads = max($contacts, $keyEvents);
+            $convPct = $sess > 0 ? round(($leads / $sess) * 100, 2) : 0;
+            $gaBlock[] = "- **Conversiones / Contactos Reales (28d):** {$leads} (Tasa de conversión: {$convPct}%) — "
+                . 'WhatsApp: ' . (int) ($bd['whatsapp'] ?? 0)
+                . ' · Llamadas: ' . (int) ($bd['llamada'] ?? 0)
+                . ' · Formularios: ' . (int) ($bd['formulario'] ?? 0)
+                . ' · Email: ' . (int) ($bd['email'] ?? 0);
+        }
+        $chans = [];
+        foreach (array_slice(is_array($ga['channels'] ?? null) ? $ga['channels'] : [], 0, 5) as $ch) {
+            if (is_array($ch) && ($ch['name'] ?? '') !== '') {
+                $chans[] = $ch['name'] . ': ' . (int) ($ch['sessions'] ?? 0) . ' ses' . ($hasKE ? ' (' . (int) ($ch['keyEvents'] ?? 0) . ' conv)' : '');
+            }
+        }
+        if ($chans !== []) {
+            $gaBlock[] = '- **Canales de Adquisición:** ' . implode(' · ', $chans);
+        }
+        $out[] = implode("\n", $gaBlock);
+    }
+
+    // 5. Google Business Profile (Maps) + PageSpeed + GEO
+    $out[] = "## 5. NAP Oficial Google Business Profile (Maps)\n" . seoAuditGbpBlock($dossier);
+
+    $psiPages = is_array($dossier['psi']['pages'] ?? null) ? $dossier['psi']['pages'] : [];
+    $geo = is_array($dossier['geo'] ?? null) ? $dossier['geo'] : [];
+    $techLines = ['## 6. Velocidad (PageSpeed Insights) y Archivos GEO'];
+    if (!empty($sources['psi']) && $psiPages !== []) {
+        foreach (array_slice($psiPages, 0, 5, true) as $pUrl => $pRow) {
+            if (!is_array($pRow)) {
+                continue;
+            }
+            $desk = $pRow['scoreDesktop'] ?? ($pRow['desktop']['score'] ?? '—');
+            $techLines[] = '- `' . dossierNormPath((string) $pUrl) . '`: Móvil **' . ($pRow['score'] ?? '—') . '/100** · Desktop **' . $desk . '/100**'
+                . ' · SEO ' . ($pRow['seo'] ?? '—') . '/100 · A11y ' . ($pRow['accessibility'] ?? '—') . '/100'
+                . (($pRow['lcp'] ?? '') !== '' ? ' · LCP ' . $pRow['lcp'] : '')
+                . (($pRow['cls'] ?? '') !== '' ? ' · CLS ' . $pRow['cls'] : '')
+                . (($pRow['inp'] ?? '') !== '' ? ' · INP ' . $pRow['inp'] : '')
+                . (($pRow['field'] ?? '') !== '' ? ' · CrUX ' . $pRow['field'] : '');
+        }
+    } else {
+        $techLines[] = '- **PageSpeed:** Sin mediciones en caché.';
+    }
+    $blockedBots = is_array($geo['robots']['blocked'] ?? null) ? $geo['robots']['blocked'] : [];
+    $techLines[] = '- **robots.txt:** ' . (!empty($geo['robots']['ok']) ? 'OK (HTTP 200)' : 'Sin respuesta / pendiente')
+        . ($blockedBots !== [] ? ' · ⚠️ Bloquea bots IA: ' . implode(', ', $blockedBots) : ' · Bots IA permitidos');
+    $techLines[] = '- **llms.txt:** ' . (!empty($geo['llms']['ok'])
+        ? 'OK (servicios=' . (!empty($geo['llms']['hasServices']) ? 'sí' : 'no')
+            . ', cobertura=' . (!empty($geo['llms']['hasCoverage']) ? 'sí' : 'no')
+            . ', contacto=' . (!empty($geo['llms']['hasContact']) ? 'sí' : 'no') . ')'
+        : 'Ausente o incompleto en producción (`/llms.txt`)');
+    $out[] = implode("\n", $techLines);
+
+    // 7. Page SEO Cards & Alertas filtradas
+    $kw = is_array($dossier['keywords'] ?? null) ? $dossier['keywords'] : [];
+    $cards = dossierBuildPageCards($dossier, $findings, $kw, $singlePage ? 1 : 10);
+    $out[] = "## 7. Estado On-Page Medido en Producción (Verificar vs Código Local)\n" . dossierPageCardsBlock($cards);
+
+    if ($findings !== []) {
+        $out[] = "## 8. Señales Automáticas Detectadas en Producción (Pre-filtradas)\n"
+            . "_Nota: Verifica cada punto contra el código actual del repositorio antes de actuar._\n"
+            . findingsSprintBlock(array_slice($findings, 0, 8));
+    }
+
+    return ersClip(trim(implode("\n\n", array_filter($out, static fn ($p) => trim((string) $p) !== ''))), 32000);
+}
+
+/**
+ * Ensambla la Info de Oro unificada para Antigravity.
  */
 function seoAuditAssembleCursorPrompt(
     string $host,
@@ -2917,108 +3430,10 @@ function seoAuditAssembleCursorPrompt(
     bool $codeChanged,
     string $focus = 'integral'
 ): string {
-    $focus = seoAuditNormalizeFocus($focus);
-    $modeTitle = match ($focus) {
-        'seo' => 'Plan Maestro Tráfico Orgánico (SEO + IA/GEO)',
-        'cro' => 'Plan Maestro de Conversión y Clientes (CRO)',
-        default => 'Plan Maestro Integral (SEO + IA/GEO + CRO)',
-    };
-    $modeGoal = match ($focus) {
-        'seo' => 'Objetivo principal: capturar el máximo de clics desde Google Search y citas en respuestas de IA (AI Overview, ChatGPT, Perplexity) superando al Top 3 actual.',
-        'cro' => 'Objetivo principal: maximizar clics a WhatsApp, llamadas y envíos de formulario desde las visitas que ya llegan a las páginas comerciales, sin perder las keywords posicionadas.',
-        default => 'Objetivo principal: aumentar los clics desde Google/IA y convertir esas visitas en clientes reales (WhatsApp, llamadas, formularios).',
-    };
-    $parts = [];
-    $parts[] = "# {$modeTitle} — {$host}\n"
-        . "Actuá como Arquitecto Frontend/Backend Senior ejecutando este sprint sobre `{$host}`.\n"
-        . "{$modeGoal}\n\n"
-        . "## Stack Técnico Obligatorio\n"
-        . "- **HTML5 semántico estricto:** un único `<h1>` por URL, jerarquía ordenada `<h2>` → `<h3>` sin saltos, marcado limpio.\n"
-        . "- **CSS3 nativo mobile-first** y **Vanilla JavaScript modular** (cero dependencias externas, cero peso innecesario).\n"
-        . "- **PHP puro** cuando el proyecto use vistas o endpoints en servidor.\n"
-        . "- **PROHIBIDO:** sugerir o instalar plugins de WordPress (Yoast, RankMath, Elementor, WP Rocket), React, Vue, Tailwind por CDN o librerías pesadas.\n"
-        . "- **Integridad de datos:** NO inventes archivos fuera del alcance pedido, NO inventes métricas, reseñas ni datos NAP que no estén en el bloque oficial.";
-
-    $diag = trim((string) ($insights['diagnostico_ejecutivo'] ?? $insights['resumenSimple'] ?? ''));
-    if ($diag !== '') {
-        $parts[] = "## Diagnóstico Ejecutivo (Cruce de Fuentes)\n" . $diag;
-    }
-
-    $acciones = is_array($insights['top_acciones'] ?? null) ? $insights['top_acciones'] : [];
-    if ($acciones !== []) {
-        $parts[] = '## Acciones Priorizadas por Impacto en Negocio';
-        foreach ($acciones as $i => $accion) {
-            if (!is_array($accion)) {
-                continue;
-            }
-            $n = $i + 1;
-            $layerLabel = (string) ($accion['layerLabel'] ?? seoAuditLayerLabel((string) ($accion['layer'] ?? '')));
-            $fuentesLabel = (string) ($accion['fuentesLabel'] ?? implode(' + ', is_array($accion['fuentes'] ?? null) ? $accion['fuentes'] : []));
-            $fileLine = trim((string) ($accion['archivo'] ?? ''));
-            $urlLine = trim((string) ($accion['url'] ?? ''));
-            $spec = trim((string) ($accion['cursor_spec'] ?? ''));
-            $block = "### {$n}. " . (string) ($accion['titulo'] ?? '')
-                . "\n- **Capa:** {$layerLabel}"
-                . ($fuentesLabel !== '' ? " · **APIs:** {$fuentesLabel}" : '')
-                . ' · **Impacto:** ' . strtoupper((string) ($accion['impacto'] ?? 'alto'))
-                . ($fileLine !== '' ? "\n- **Archivo objetivo:** `{$fileLine}`" : '')
-                . ($urlLine !== '' ? "\n- **URL objetivo:** {$urlLine}" : '')
-                . "\n- **Evidencia medida:** " . (string) ($accion['evidencia'] ?? '')
-                . "\n- **Objetivo:** " . (string) ($accion['accion'] ?? '');
-            if ($spec !== '') {
-                $block .= "\n- **Especificación técnica para Cursor:** " . $spec;
-            }
-            $parts[] = $block;
-        }
-    }
-
-    $cursor = is_array($insights['cambios_cursor'] ?? null) ? $insights['cambios_cursor'] : [];
-    if ($cursor !== []) {
-        $parts[] = '## Mapa Exacto de Archivos a Crear o Modificar';
-        foreach ($cursor as $i => $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $line = ($i + 1) . '. `' . (string) ($row['archivo'] ?? '') . '` — ' . (string) ($row['cambio'] ?? '');
-            if (($row['url'] ?? '') !== '') {
-                $line .= "\n   URL asociada: " . $row['url'];
-            }
-            $parts[] = $line;
-        }
-    }
-
-    $parts[] = '## Page SEO Cards (Estado Actual Medido — Respetar PROTEGER)';
-    $parts[] = dossierPageCardsBlock($cards);
-
-    $parts[] = '## NAP Oficial Google Business Profile';
-    $parts[] = seoAuditGbpBlock($dossier);
-
-    $parts[] = '## People Also Ask (Preguntas Reales del SERP)';
-    $parts[] = seoAuditPaaBlock($dossier);
-
-    $parts[] = '## Brecha Competitiva vs Top 3 (DataForSEO)';
-    $parts[] = seoAuditGapBlock($dossier);
-
-    if ($findings !== []) {
-        $parts[] = '## Hallazgos Técnicos Base del Sprint';
-        $parts[] = findingsSprintBlock($findings);
-    }
-
-    if ($codeChanged && $delta !== '') {
-        $parts[] = "## Código Ya Avanzado en Repo (No Reimplementar)\n" . $delta;
-    }
-
-    if (empty($dossier['sources']['keyEvents'])) {
-        $parts[] = trim(seoAuditMeasurementNote());
-    }
-
-    $parts[] = "## Criterios Verificables de Éxito\n"
-        . "- Todas las queries marcadas como `PROTEGER` siguen presentes en `<title>`, `<h1>` o copy principal.\n"
-        . "- Un único `<h1>` por documento y jerarquía `<h2>`/`<h3>` válida sin saltos.\n"
-        . "- Grafo JSON-LD válido y libre de errores de sintaxis (`Organization` / `LocalBusiness` / `Service` / `FAQPage` conectados con `@id`, usando exclusivamente datos reales).\n"
-        . "- Cero regresiones de CLS/LCP en móvil (imágenes con `width`/`height`, CTAs above-the-fold visibles sin scroll en 390px y eventos GA4 disparando correctamente).";
-
-    return ersClip(trim(implode("\n\n", array_filter($parts, static fn ($p) => trim((string) $p) !== ''))), 28000);
+    $health = is_array($insights['salud'] ?? null)
+        ? $insights['salud']
+        : seoAuditComputeHealth($dossier, $findings);
+    return seoAuditBuildGoldenInfo($dossier, $findings, $health, $focus, $insights);
 }
 
 /** Invalida dossier-<md5>.json para forzar rebuild en la próxima lectura. */
@@ -3396,9 +3811,13 @@ function seoAuditRunCursor(string $dataDir, string $host, bool $fresh = false, s
             . "- Equilibrá las 3 capas para traer más clics calificados desde Google/IA y convertirlos en contactos comerciales.",
     };
 
+    $singlePageRule = !empty($dossier['singlePage'])
+        ? "\n- **REGLA ESTRICTA SITIO ONE-PAGE:** `arquitectura_single_page` es `true`. PROHIBIDO proponer nuevas landings internas, páginas comunales o archivos HTML extra; toda mejora debe concentrarse en `index.html` (`/`)."
+        : '';
+
     $system = <<<TXT
 Sos el Director de Crecimiento SEO Técnico + GEO/AEO + CRO de Mono Studio OS.
-Tu misión es cruzar TODAS las fuentes reales del JSON unificado (`gsc`, `ga4`, `dataforseo`, `google_maps`, `pagespeed`, más `Page SEO Cards` y `HTML/Repo`) para entregar un Plan de Mejoras competitivo, accionable y de máximo retorno comercial.{$focusDirective}
+Tu misión es cruzar TODAS las fuentes reales del JSON unificado (`gsc`, `ga4`, `dataforseo`, `google_maps`, `pagespeed`, más `Page SEO Cards` y `HTML/Repo`) para entregar un Diagnóstico Ejecutivo veraz, sin falsos positivos y de máximo retorno comercial.{$focusDirective}{$singlePageRule}
 
 ### SÍNTESIS CRUZADA OBLIGATORIA EN 3 CAPAS
 Razoná conectando las 5 fuentes y clasificá cada acción en su capa exacta (`layer`):
@@ -3506,9 +3925,6 @@ TXT;
                 return $id === '' || !isset($maps['findingStatus'][$id]);
             }
         ));
-    }
-    if ($veredicto !== 'mantener') {
-        $insights['top_acciones'] = seoAuditEnsurePaaAction($insights['top_acciones'], seoAuditPaaQuestions($dossier));
     }
     $insights['veredicto'] = $veredicto;
     $insights['lectura_keywords'] = $lecturaKw;
@@ -3654,12 +4070,16 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
             'locationCode' => (int) ($pack['locationCode'] ?? 0),
             'position' => $pack['position'] ?? null,
             'localPack' => !empty($pack['localPack']),
+            'localPackOursRank' => $pack['localPackOursRank'] ?? null,
+            'localPackItems' => array_slice(is_array($pack['localPackItems'] ?? null) ? $pack['localPackItems'] : [], 0, 5),
             'aiOverview' => [
                 'present' => !empty($aio['present']),
                 'excerpt' => DataForSeoService::cleanAiExcerpt((string) ($aio['excerpt'] ?? ''), 320),
                 'cited' => seoAuditSerpCited($dossier, $pack),
+                'references' => array_slice(is_array($aio['references'] ?? null) ? $aio['references'] : [], 0, 6),
             ],
             'peopleAlsoAsk' => $paa,
+            'relatedSearches' => array_slice(is_array($pack['relatedSearches'] ?? null) ? $pack['relatedSearches'] : [], 0, 10),
             'rows' => $rows,
             'path' => (string) ($pack['path'] ?? '/'),
         ];
@@ -3731,7 +4151,7 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
         'ga' => $ga !== null ? [
             'ok' => true,
             'property' => (string) ($ga['property'] ?? ''),
-            'sessions' => (int) ($ga['totals']['sessions'] ?? 0),
+            'sessions' => (int) ($ga['current']['sessions'] ?? $ga['totals']['sessions'] ?? 0),
             'prevSessions' => (int) ($ga['previous']['sessions'] ?? 0),
             'organicSessions' => (int) ($ga['organic']['sessions'] ?? 0),
             'keyEvents' => (int) ($ga['keyEvents'] ?? 0),
@@ -3753,10 +4173,13 @@ function seoAuditBoardView(string $dataDir, array $dossier, array $findings, arr
         'pages' => $pages,
         'cards' => $cards,
         'findings' => $catalog,
+        'keywordMetrics' => array_values(array_slice(is_array($dossier['keywordMetrics'] ?? null) ? $dossier['keywordMetrics'] : [], 0, 24)),
+        'competitorGap' => is_array($dossier['competitorGap'] ?? null) ? $dossier['competitorGap'] : ['domain' => '', 'keywords' => []],
         'host' => [
             'seoKeyword' => (string) ($prefs['seoKeyword'] ?? ''),
             'locationCode' => (int) ($prefs['locationCode'] ?? 0),
             'locationName' => (string) ($prefs['locationName'] ?? ''),
+            'singlePage' => !empty($prefs['singlePage']),
         ],
         'repo' => [
             'slug' => (string) ($repo['slug'] ?? ''),
@@ -3863,10 +4286,24 @@ function seoAuditStatus(string $dataDir, string $host, string $repoRaw = '', str
     $coverage['keywords'] = $kw !== [];
     unset($coverage['keywordsAi']);
 
+    $health = !empty($dossier['ok'])
+        ? seoAuditComputeHealth($dossier, $allFindings)
+        : ['stars' => 0, 'label' => 'Sin calificar', 'advice' => 'Sincronizá el sitio', 'doNotTouch' => false, 'critical' => 0];
+    $goldenInfo = !empty($dossier['ok'])
+        ? seoAuditBuildGoldenInfo($dossier, $findings, $health, $focus, ($hasCursor && empty($cursor['stale'])) ? $cursor['insights'] : null)
+        : '';
+    if ($hasCursor && $goldenInfo !== '') {
+        $cursor['insights']['cursorPrompt'] = $goldenInfo;
+        $cursor['insights']['goldenInfo'] = $goldenInfo;
+    }
+
     return [
         'ok' => true,
         'host' => $host,
         'focus' => $focus,
+        'singlePage' => !empty($prefs['singlePage']),
+        'health' => $health,
+        'goldenInfo' => $goldenInfo,
         'availableModes' => $availableModes,
         'siteReady' => $hasSite && $urls !== [],
         'geminiConfigured' => ($gemCfg['apiKey'] ?? '') !== '',

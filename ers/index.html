@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,560;1,9..144,560&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204a" />
-  <link rel="stylesheet" href="shell.css?v=20261204a" />
+  <link rel="stylesheet" href="styles.css?v=20261220a" />
+  <link rel="stylesheet" href="shell.css?v=20261220a" />
 </head>
 <body>
 
@@ -247,22 +247,25 @@
       </div>
     </main>
 
-    <!-- ============ SEO ============ -->
-    <main class="panel" id="panelSeo">
-      <div class="panel-head">
-        <h2>SEO</h2>
+    <!-- ============ SEO · FUTURISTIC TELEMETRY HUD ============ -->
+    <main class="panel seo-hud" id="panelSeo">
+      <div class="panel-head seo-hud__head">
+        <div class="seo-hud__title-group">
+          <span class="seo-hud__kicker">TELEMETRÍA MULTIFUENTE</span>
+          <h2>Centro SEO &amp; Info de Oro</h2>
+        </div>
         <span class="panel-head__count" id="seoRange">Últimos 28 días</span>
         <div class="panel-head__actions">
-          <button class="btn btn--ghost" id="btnSeoIndex" type="button" hidden>Reenviar sitemap</button>
+          <button class="btn btn--ghost btn--sm" id="btnSeoIndex" type="button" hidden>Reenviar sitemap</button>
           <details class="report-menu" id="reportMenu" hidden>
-            <summary class="btn btn--ghost">Informes ▾</summary>
+            <summary class="btn btn--ghost btn--sm">Informes ▾</summary>
             <div class="report-menu__list">
               <button class="report-menu__item" id="btnClientReport" type="button" hidden>Informe Cliente</button>
               <button class="report-menu__item" id="btnStudioReport" type="button" hidden>Informe Estudio (ERS)</button>
               <button class="report-menu__item" id="btnReportPdf" type="button" hidden>Exportar PDF</button>
             </div>
           </details>
-          <button class="btn btn--neon" id="btnGscRefresh" type="button">Sincronizar sitio</button>
+          <button class="btn btn--neon hud-sync-btn" id="btnGscRefresh" type="button">Sincronizar Telemetría</button>
         </div>
       </div>
 
@@ -274,15 +277,17 @@
         <div class="seo-board__grid" id="seoRadarList"></div>
       </section>
 
-      <label class="seo-picker-search" id="seoPickerSearchWrap" hidden>
-        <span class="visually-hidden">Buscar sitio</span>
-        <input type="search" id="seoPickerSearch" placeholder="Buscar por nombre o dominio…" autocomplete="off" />
-      </label>
-      <div class="seo-filter" id="seoFilter" role="tablist" aria-label="Filtrar sitios por salud" hidden>
-        <button type="button" class="seo-filter__btn is-active" role="tab" data-seo-filter="all">Todos <em>0</em></button>
-        <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="action">Requieren acción · 1–3★ <em>0</em></button>
-        <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="keep">5★ · No tocar <em>0</em></button>
-        <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="rr">Rank &amp; Rent <em>0</em></button>
+      <div class="seo-hud__selector">
+        <label class="seo-picker-search" id="seoPickerSearchWrap" hidden>
+          <span class="visually-hidden">Buscar sitio</span>
+          <input type="search" id="seoPickerSearch" placeholder="Filtrar dominio o cliente…" autocomplete="off" />
+        </label>
+        <div class="seo-filter" id="seoFilter" role="tablist" aria-label="Filtrar sitios por salud" hidden>
+          <button type="button" class="seo-filter__btn is-active" role="tab" data-seo-filter="all">Todos <em>0</em></button>
+          <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="action">Acción · 1–3★ <em>0</em></button>
+          <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="keep">Óptimos · 5★ <em>0</em></button>
+          <button type="button" class="seo-filter__btn" role="tab" data-seo-filter="rr">Rank &amp; Rent <em>0</em></button>
+        </div>
       </div>
       <div class="site-picker" id="seoClients" role="tablist" aria-label="Sitios de clientes"></div>
 
@@ -293,102 +298,185 @@
         </div>
       </div>
 
-      <div class="period-toggle" id="seoPeriodToggle" role="tablist" aria-label="Rango de métricas" hidden>
-        <button class="period-toggle__btn" type="button" data-period="7d">7 días</button>
-        <button class="period-toggle__btn is-active" type="button" data-period="28d">28 días</button>
-        <button class="period-toggle__btn" type="button" data-period="90d">3 meses</button>
-        <button class="period-toggle__btn" type="button" data-period="180d">6 meses</button>
-      </div>
-
       <p class="notice" id="seoNotice" hidden></p>
       <div class="notice notice--critical" id="seoCritical" hidden></div>
 
-      <!-- ============ CABECERA EJECUTIVA: ESTRELLAS + VEREDICTO ============ -->
-      <section class="seo-hero" id="seoSiteHero" hidden aria-label="Estado del sitio">
-        <div class="seo-hero__stars" id="seoHeroStars"></div>
-        <div class="seo-hero__text">
-          <p class="seo-hero__kicker" id="seoHeroKicker"></p>
-          <h3 class="seo-hero__title" id="seoHeroTitle"></h3>
-          <p class="seo-hero__advice" id="seoHeroAdvice"></p>
+      <!-- ============ BLOQUE 1 HUD: MATRIZ DE CONEXIÓN API EN VIVO ============ -->
+      <section class="source-bar hud-matrix" id="sourceBar" hidden aria-label="Matriz de Nodos API">
+        <div class="hud-matrix__head">
+          <div class="hud-matrix__title-wrap">
+            <span class="hud-pulse-dot" aria-hidden="true"></span>
+            <p class="source-bar__title">Nodos API Conectados</p>
+            <span class="hud-matrix__count" id="hudApiCount">0/6 ACTIVAS</span>
+          </div>
+          <small class="hud-matrix__hint">Toca cualquier nodo para inspeccionar telemetría o vincular</small>
+        </div>
+        <div class="source-bar__row hud-matrix__grid">
+          <button type="button" class="source-chip hud-node" data-source="gsc">
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+              <span class="source-chip__name">Search Console</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Sin datos</em>
+          </button>
+          <button type="button" class="source-chip hud-node" data-source="ga4">
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V10M12 19V5M19 19v-7"/></svg>
+              <span class="source-chip__name">Analytics 4</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Sin conectar</em>
+          </button>
+          <button type="button" class="source-chip hud-node" data-source="serp">
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+              <span class="source-chip__name">DataForSEO</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Pendiente</em>
+          </button>
+          <button type="button" class="source-chip hud-node" data-source="maps">
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z"/><circle cx="12" cy="11" r="2"/></svg>
+              <span class="source-chip__name">Google Maps</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Sin vincular</em>
+          </button>
+          <button type="button" class="source-chip hud-node" data-source="psi">
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 8 8"/><path d="M12 12l4-2"/></svg>
+              <span class="source-chip__name">PageSpeed</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Sin score</em>
+          </button>
+          <button type="button" class="source-chip hud-node" data-source="gemini">
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 5.2L19 10l-5.4 1.8L12 17l-1.6-5.2L5 10l5.4-1.8z"/></svg>
+              <span class="source-chip__name">Gemini 4 IA</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Diagnóstico</em>
+          </button>
+          <button type="button" class="source-chip hud-node is-aux" data-source="pdf" hidden>
+            <span class="hud-node__top">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
+              <span class="source-chip__name">API2PDF</span>
+              <i class="hud-node__led" aria-hidden="true"></i>
+            </span>
+            <em class="source-chip__state">Exportación</em>
+          </button>
         </div>
       </section>
 
-      <div class="seo-kpis" id="seoKpis" hidden>
-        <article class="seo-kpi">
-          <span>Clics</span>
-          <strong id="seoClicks">—</strong>
-          <em id="seoClicksDelta"></em>
-        </article>
-        <article class="seo-kpi">
-          <span>Impresiones</span>
-          <strong id="seoImpressions">—</strong>
-          <em id="seoImpressionsDelta"></em>
-        </article>
-        <article class="seo-kpi">
-          <span>CTR</span>
-          <strong id="seoCtr">—</strong>
-          <em id="seoCtrDelta"></em>
-        </article>
-        <article class="seo-kpi">
-          <span>Posición</span>
-          <strong id="seoPosition">—</strong>
-          <em id="seoPositionDelta"></em>
-        </article>
-        <div class="spark" id="seoSpark" role="img" aria-label="Clics por día"></div>
+      <!-- ============ BLOQUE 2 HUD: NÚCLEO DE ESTADO Y TELEMETRÍA VITAL ============ -->
+      <div class="hud-core">
+        <section class="seo-hero hud-state-card" id="seoSiteHero" hidden aria-label="Estado del sitio">
+          <div class="hud-state-card__top">
+            <div class="seo-hero__stars" id="seoHeroStars"></div>
+            <div class="period-toggle period-toggle--hud" id="seoPeriodToggle" role="tablist" aria-label="Rango de métricas" hidden>
+              <button class="period-toggle__btn" type="button" data-period="7d">7D</button>
+              <button class="period-toggle__btn is-active" type="button" data-period="28d">28D</button>
+              <button class="period-toggle__btn" type="button" data-period="90d">90D</button>
+              <button class="period-toggle__btn" type="button" data-period="180d">180D</button>
+            </div>
+          </div>
+          <div class="seo-hero__text">
+            <p class="seo-hero__kicker" id="seoHeroKicker"></p>
+            <h3 class="seo-hero__title" id="seoHeroTitle"></h3>
+            <p class="seo-hero__advice" id="seoHeroAdvice"></p>
+          </div>
+        </section>
+
+        <div class="seo-kpis hud-kpis" id="seoKpis" hidden>
+          <article class="seo-kpi hud-kpi">
+            <span>Clics Google</span>
+            <strong id="seoClicks">—</strong>
+            <em id="seoClicksDelta"></em>
+          </article>
+          <article class="seo-kpi hud-kpi">
+            <span>Impresiones</span>
+            <strong id="seoImpressions">—</strong>
+            <em id="seoImpressionsDelta"></em>
+          </article>
+          <article class="seo-kpi hud-kpi">
+            <span>CTR Orgánico</span>
+            <strong id="seoCtr">—</strong>
+            <em id="seoCtrDelta"></em>
+          </article>
+          <article class="seo-kpi hud-kpi">
+            <span>Posición Media</span>
+            <strong id="seoPosition">—</strong>
+            <em id="seoPositionDelta"></em>
+          </article>
+          <div class="spark hud-spark" id="seoSpark" role="img" aria-label="Clics por día"></div>
+        </div>
       </div>
 
-      <!-- ============ PROTAGONISTA: PROMPT DE ORO PARA CURSOR ============ -->
-      <section class="seo-decision cursor-audit" id="cursorAuditPanel" hidden aria-labelledby="cursorAuditTitle">
-        <header class="seo-decision__head">
+      <!-- ============ BLOQUE 3 HUD: CONSOLA INFO DE ORO PARA ANTIGRAVITY ============ -->
+      <section class="seo-decision cursor-audit hud-golden" id="cursorAuditPanel" hidden aria-labelledby="cursorAuditTitle">
+        <header class="seo-decision__head hud-golden__head">
           <div>
-            <h3 id="cursorAuditTitle">Prompt de Oro para Cursor</h3>
+            <span class="hud-golden__kicker">DOSSIER VERIFICADO · SIN FALSOS POSITIVOS</span>
+            <h3 id="cursorAuditTitle">Info de Oro para Antigravity</h3>
             <p class="kw__meta" id="cursorAuditMeta"></p>
           </div>
-          <p class="cursor-audit__score" id="cursorAuditScore" hidden></p>
+          <div class="hud-golden__stamp">
+            <p class="cursor-audit__status" id="cursorAuditStatus"></p>
+            <p class="cursor-audit__score" id="cursorAuditScore" hidden></p>
+          </div>
         </header>
 
-        <div class="prompt-mode-bar">
-          <div class="mode-toggle" id="auditFocusToggle" role="radiogroup" aria-label="Modo de optimización del prompt">
-            <button type="button" class="mode-toggle__btn is-active" role="radio" aria-checked="true" data-audit-focus="integral">Integral (SEO + Conversión)</button>
+        <div class="prompt-mode-bar hud-golden__controls">
+          <div class="mode-toggle" id="auditFocusToggle" role="radiogroup" aria-label="Enfoque de la Info de Oro">
+            <button type="button" class="mode-toggle__btn is-active" role="radio" aria-checked="true" data-audit-focus="integral">Integral</button>
             <button type="button" class="mode-toggle__btn" role="radio" aria-checked="false" data-audit-focus="seo">Tráfico (SEO + IA)</button>
             <button type="button" class="mode-toggle__btn" role="radio" aria-checked="false" data-audit-focus="cro">Conversión (CRO)</button>
           </div>
-          <div class="prompt-mode-actions">
+          <div class="prompt-mode-actions hud-golden__actions">
+            <button class="hud-arch-toggle" id="btnSinglePageToggle" type="button" aria-pressed="false" title="Cuando está activo, prohíbe crear landings extra y concentra todo en index.html">
+              <span class="hud-arch-toggle__dot" aria-hidden="true"></span>
+              <span id="singlePageToggleLabel">One-Page · Solo Index</span>
+            </button>
             <button class="btn btn--ghost btn--sm" id="btnAuditBatch" type="button">Releer HTML</button>
-            <button class="btn btn--neon" id="btnAuditGenerate" type="button">Actualizar plan</button>
-            <button class="btn btn--ghost" id="btnAuditNext" type="button" hidden>Siguiente nivel</button>
+            <button class="btn btn--ghost btn--sm" id="btnAuditGenerate" type="button">Veredicto IA</button>
+            <button class="btn btn--ghost btn--sm" id="btnAuditNext" type="button" hidden>Siguiente nivel</button>
           </div>
         </div>
 
-        <article class="verdict">
+        <div class="cursor-audit__progress" id="cursorAuditProgress" hidden>
+          <div class="cursor-audit__bar" aria-hidden="true"><span id="cursorAuditBar"></span></div>
+        </div>
+
+        <article class="verdict hud-verdict">
           <div class="verdict__badges" id="verdictBadges">
-            <span class="seo-badge" id="badgePlan">Plan</span>
+            <span class="seo-badge" id="badgePlan">Telemetría</span>
             <span class="seo-badge" id="badgeSerp">SERP</span>
             <span class="seo-badge" id="badgeGeo">IA / GEO</span>
-            <span class="seo-badge" id="badgeSprint">Sprint</span>
+            <span class="seo-badge" id="badgeSprint">Señales</span>
           </div>
           <div class="verdict__lines" id="cursorAuditSummary"></div>
         </article>
-        <div class="cursor-audit__progress" id="cursorAuditProgress" hidden>
-          <div class="cursor-audit__bar" aria-hidden="true"><span id="cursorAuditBar"></span></div>
-          <p class="cursor-audit__status" id="cursorAuditStatus"></p>
-        </div>
-        <div class="cursor-audit__result" id="cursorAuditResult" hidden>
-          <div class="prompt-box prompt-box--hero">
-            <div class="prompt-box__bar">
-              <button class="btn btn--neon" id="btnAuditCopy" type="button">Copiar Prompt de Oro para Cursor</button>
-              <button class="btn btn--ghost" id="btnPromptToggle" type="button" aria-expanded="false">Ver prompt completo</button>
+
+        <div class="cursor-audit__result hud-terminal-wrap" id="cursorAuditResult" hidden>
+          <div class="prompt-box prompt-box--hero hud-terminal">
+            <div class="prompt-box__bar hud-terminal__bar">
+              <button class="btn btn--neon hud-copy-gold" id="btnAuditCopy" type="button">Copiar Info de Oro para Antigravity</button>
+              <button class="btn btn--ghost" id="btnPromptToggle" type="button" aria-expanded="false">Inspeccionar Info de Oro</button>
               <button class="btn btn--ghost" id="btnAuditVerify" type="button" hidden>Verificar mejoras</button>
             </div>
-            <textarea class="cursor-audit__prompt is-collapsed" id="cursorAuditPrompt" readonly rows="10" spellcheck="false" hidden></textarea>
-            <ul class="prompt-files" id="cursorFiles"></ul>
+            <textarea class="cursor-audit__prompt hud-terminal__code is-collapsed" id="cursorAuditPrompt" readonly rows="14" spellcheck="false" hidden></textarea>
+            <ul class="prompt-files" id="cursorFiles" hidden></ul>
           </div>
 
-          <details class="sprint-fold" id="sprintFold">
-            <summary id="sprintFoldSummary">Checklist de tareas (0 de 0 aplicadas) — clic para desplegar</summary>
+          <details class="sprint-fold" id="sprintFold" hidden>
+            <summary id="sprintFoldSummary">Checklist de tareas (0 de 0 aplicadas)</summary>
             <ol class="sprint-list kw-ai__actions" id="cursorAuditChanges"></ol>
           </details>
         </div>
+
         <details class="impact-check" id="radiografiaFold" hidden>
           <summary>Verificar impacto 7d (post-cambios)</summary>
           <section class="radio-bar radiografia" id="radiografiaPanel" hidden aria-labelledby="radiografiaTitle">
@@ -414,50 +502,13 @@
         </details>
       </section>
 
-      <!-- Todo lo que no es el Prompt de Oro vive acá, cerrado por defecto: a un clic, nunca en la cara. -->
-      <details class="seo-deep-dive" id="seoDeepDive">
-        <summary>Datos, conexiones y evidencia <small>Analytics, Maps, páginas, keywords, competencia, diagnóstico</small></summary>
+      <!-- Explorador secundario cerrado por defecto: configuración manual de conexiones y tablas crudas -->
+      <details class="seo-deep-dive hud-drawer-fold" id="seoDeepDive">
+        <summary>
+          <span>⚙ Configuración manual de conexiones y tablas crudas</span>
+          <small>Vincular GA4/Maps · Cambiar ciudad SERP · Explorar keywords y URLs</small>
+        </summary>
         <div class="seo-deep-dive__body">
-      <section class="source-bar" id="sourceBar" hidden aria-label="Fuentes e Integraciones Conectadas">
-        <p class="source-bar__title">Fuentes e Integraciones Conectadas</p>
-        <div class="source-bar__row">
-          <button type="button" class="source-chip" data-source="gsc">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
-            <span class="source-chip__name">Search Console</span>
-            <em class="source-chip__state">Sin datos</em>
-          </button>
-          <button type="button" class="source-chip" data-source="ga4">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V10M12 19V5M19 19v-7"/></svg>
-            <span class="source-chip__name">Google Analytics 4</span>
-            <em class="source-chip__state">Sin conectar</em>
-          </button>
-          <button type="button" class="source-chip" data-source="maps">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6-5.2 6-10a6 6 0 1 0-12 0c0 4.8 6 10 6 10z"/><circle cx="12" cy="11" r="2"/></svg>
-            <span class="source-chip__name">Google Maps</span>
-            <em class="source-chip__state">Sin vincular</em>
-          </button>
-          <button type="button" class="source-chip" data-source="serp">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
-            <span class="source-chip__name">DataForSEO</span>
-            <em class="source-chip__state">Pendiente</em>
-          </button>
-          <button type="button" class="source-chip" data-source="psi">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 8 8"/><path d="M12 12l4-2"/></svg>
-            <span class="source-chip__name">PageSpeed</span>
-            <em class="source-chip__state">Sin score</em>
-          </button>
-          <button type="button" class="source-chip" data-source="gemini">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.6 5.2L19 10l-5.4 1.8L12 17l-1.6-5.2L5 10l5.4-1.8z"/></svg>
-            <span class="source-chip__name">Gemini AI</span>
-            <em class="source-chip__state">Diagnóstico</em>
-          </button>
-          <button type="button" class="source-chip" data-source="pdf">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
-            <span class="source-chip__name">API2PDF</span>
-            <em class="source-chip__state">Exportación</em>
-          </button>
-        </div>
-      </section>
 
       <!-- ============ CONEXIONES COMERCIALES: GA4 + GMB LADO A LADO ============ -->
       <section class="connections-grid" id="connectionsGrid" hidden aria-label="Google Analytics y Google Business Profile">
@@ -1100,7 +1151,7 @@
     </div>
   </aside>
 
-  <script src="app.js?v=20261212a"></script>
+  <script src="app.js?v=20261220a"></script>
   <script src="shell.js?v=20261125b"></script>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

@@ -321,8 +321,17 @@ function findingsIndex(array $dossier): array
             if ($noindex >= 8) {
                 continue;
             }
-            $noindex++;
             $impr = (int) $page['impressions'];
+            $reason = (string) ($page['indexReason'] ?? '');
+            $isRedirectedLegacy = $path !== '/'
+                && ((int) ($page['redirectCount'] ?? 0) > 0
+                    || stripos($reason, 'redirecc') !== false
+                    || stripos($reason, 'redirect') !== false)
+                && (!empty($dossier['singlePage']) || $impr < 15);
+            if ($isRedirectedLegacy) {
+                continue;
+            }
+            $noindex++;
             $out[] = findingsMake(
                 'noindex',
                 'index',
@@ -684,6 +693,10 @@ function findingsDemand(array $dossier): array
     $zombies = 0;
     foreach ($dossier['pages'] ?? [] as $page) {
         if ($zombies >= 4 || ($page['error'] ?? '') !== '') {
+            continue;
+        }
+        $zPath = (string) ($page['path'] ?? '/');
+        if ((!empty($dossier['singlePage']) && $zPath !== '/') || (int) ($page['redirectCount'] ?? 0) > 0) {
             continue;
         }
         if ((int) $page['impressions'] !== 0 || ($page['indexTone'] ?? '') === 'issue') {
@@ -1140,6 +1153,7 @@ function findingsConversion(array $dossier): array
     $out = [];
     $landings = findingsLandings($dossier);
     $rate = findingsContactRate($dossier);
+    $hasKeyEvents = !empty($dossier['sources']['keyEvents']);
     $leaks = 0;
     $bare = 0;
 
@@ -1157,11 +1171,11 @@ function findingsConversion(array $dossier): array
         $commercial = ($query !== '' && findingsIsTransactional($query))
             || (bool) preg_match('#/(servicio|servicios|contacto|contact|cotiz|producto|productos)(/|$)#', $path);
 
-        if ($leaks < 4 && is_array($landing) && $query !== '' && findingsIsTransactional($query)) {
+        if ($hasKeyEvents && $leaks < 4 && is_array($landing) && $query !== '' && findingsIsTransactional($query)) {
             $sessions = (int) ($landing['sessions'] ?? 0);
             $events = (int) ($landing['keyEvents'] ?? $landing['conversions'] ?? 0);
             $eng = (float) ($landing['engagementRate'] ?? 1);
-            if ($sessions >= 3 && $events === 0 && $eng < 0.45) {
+            if ($sessions >= 25 && $events === 0 && $eng < 0.45) {
                 $leaks++;
                 $impact = max(1, (int) round($sessions * $rate));
                 $out[] = findingsMake(
@@ -1221,12 +1235,12 @@ function findingsConversion(array $dossier): array
                 );
             }
         }
-        if ($leaks < 4 && $hasRoute && $sessions >= 3 && $events === 0 && !empty($dossier['sources']['ga4'])) {
+        if ($hasKeyEvents && $leaks < 4 && $hasRoute && $sessions >= 25 && $events === 0 && !empty($dossier['sources']['ga4'])) {
             $leaks++;
             $out[] = findingsMake(
                 'ctaSilent',
                 'conversion',
-                3,
+                2,
                 max(4, $sessions),
                 findingsFigure(0, 'contacts', 'risk'),
                 $path,
@@ -2047,19 +2061,19 @@ function findingsLinkingAndCrawl(array $dossier): array
             }
         }
 
-        if ($redirects < 4 && $dom !== null) {
+        if ($redirects < 4 && $dom !== null && (empty($dossier['singlePage']) || $path === '/')) {
             $redir = (int) ($dom['redirectCount'] ?? $page['redirectCount'] ?? 0);
             $effective = trim((string) ($dom['effectiveUrl'] ?? $page['effectiveUrl'] ?? ''));
             $canonical = trim((string) ($dom['canonical'] ?? ''));
             $hop = false;
-            if ($redir > 0) {
+            if ($redir > 0 && ($path === '/' || $impr >= 30)) {
                 $hop = true;
-            } elseif ($effective !== '' && dossierNormPath($effective) !== $path) {
+            } elseif ($effective !== '' && dossierNormPath($effective) !== $path && $impr >= 30) {
                 $hop = true;
-            } elseif ($canonical !== '' && preg_match('#^https?://#i', $canonical) && dossierNormPath($canonical) !== $path && $impr >= 20) {
+            } elseif ($canonical !== '' && preg_match('#^https?://#i', $canonical) && dossierNormPath($canonical) !== $path && $impr >= 30) {
                 $hop = true;
             }
-            if ($hop && $impr >= 15) {
+            if ($hop) {
                 $redirects++;
                 $out[] = findingsMake(
                     'canonicalHop',
@@ -2093,7 +2107,7 @@ function findingsLinkingAndCrawl(array $dossier): array
         }
 
         // Huérfana / infra-enlazada: demanda real y casi sin inlinks contextuales.
-        if ($orphan < 4 && $domReady && $impr >= 40 && $pos >= 4 && $pos <= 20) {
+        if (empty($dossier['singlePage']) && $orphan < 4 && $domReady && $impr >= 40 && $pos >= 4 && $pos <= 20) {
             $inCtx = (int) ($page['inlinksContextual'] ?? 0);
             $inTotal = (int) ($page['inlinksTotal'] ?? 0);
             if ($inCtx <= 1) {

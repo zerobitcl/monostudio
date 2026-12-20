@@ -257,7 +257,7 @@ final class DataForSeoService
             throw new InvalidArgumentException('Faltan dominio, keyword o ubicación para el SERP.');
         }
         $locKey = $locationCode > 0 ? (string) $locationCode : 'name:' . $this->fold($normLocationName);
-        $file = $this->projectDir($projectId) . '/serp-' . $this->hash($projectId, $domain, $this->fold($keyword), $locKey) . '.json';
+        $file = $this->projectDir($projectId) . '/serp-v2-' . $this->hash($projectId, $domain, $this->fold($keyword), $locKey) . '.json';
         return $this->withLock($this->projectDir($projectId) . '/run.lock', function () use ($file, $force, $projectId, $domain, $keyword, $locationCode, $normLocationName): array {
             if (!$force) {
                 $cached = $this->freshCache($file);
@@ -273,7 +273,7 @@ final class DataForSeoService
                 'keyword' => $keyword,
                 'language_code' => 'es',
                 'device' => 'mobile',
-                'depth' => 10,
+                'depth' => 20,
                 'calculate_rectangles' => false,
                 'load_async_ai_overview' => false,
                 // Omitir people_also_ask_click_depth: DataForSEO solo acepta 1..4 y rechaza 0 con 40501.
@@ -354,6 +354,216 @@ final class DataForSeoService
         });
     }
 
+    /**
+     * Inteligencia de keywords (volumen mensual, CPC, dificultad e intención en Chile).
+     * Cacheado 30 días para maximizar señal con costo marginal (~$0.01 USD).
+     *
+     * @param array<int, string> $keywords
+     * @return array<string, mixed>
+     */
+    public function keywordMetrics(string $projectId, array $keywords, int $locationCode = 2152, bool $force = false): array
+    {
+        $projectId = $this->assertProject($projectId);
+        $clean = [];
+        foreach ($keywords as $kw) {
+            $kw = trim(preg_replace('/\s+/u', ' ', (string) $kw) ?? '');
+            $len = function_exists('mb_strlen') ? mb_strlen($kw, 'UTF-8') : strlen($kw);
+            if ($len < 2 || $len > 80) {
+                continue;
+            }
+            if (preg_match('/[^\p{L}\p{N}\s\-.,áéíóúüñÁÉÍÓÚÜÑ]/u', $kw)) {
+                continue;
+            }
+            $key = $this->fold($kw);
+            if (!isset($clean[$key])) {
+                $clean[$key] = $kw;
+            }
+            if (count($clean) >= 24) {
+                break;
+            }
+        }
+        if ($clean === []) {
+            return ['fromCache' => true, 'chargedUsd' => 0.0, 'metrics' => []];
+        }
+        $keysSorted = array_keys($clean);
+        sort($keysSorted);
+        $file = $this->projectDir($projectId) . '/kw-metrics-' . $this->hash($projectId, ...$keysSorted) . '.json';
+        return $this->withLock($this->projectDir($projectId) . '/run.lock', function () use ($file, $force, $projectId, $clean, $locationCode): array {
+            if (!$force) {
+                $cached = $this->freshCache($file, 2592000);
+                if ($cached !== null) {
+                    return ['fromCache' => true, 'chargedUsd' => 0.0, 'fetchedAt' => (int) $cached['fetchedAt']] + $cached['result'];
+                }
+            }
+            $metrics = [];
+            $cost = 0.0;
+            $list = array_values($clean);
+            try {
+                $live = $this->call('POST', '/dataforseo_labs/google/keyword_overview/live', [[
+                    'keywords' => $list,
+                    'location_code' => 2152,
+                    'language_code' => 'es',
+                ]], $projectId, 45);
+                $this->assertTop($live['data'], $live['http']);
+                $cost += $live['cost'];
+                $task = $this->firstTask($live['data']);
+                if ($this->taskOk($task)) {
+                    $items = is_array($task['result'][0]['items'] ?? null) ? $task['result'][0]['items'] : [];
+                    foreach ($items as $row) {
+                        if (!is_array($row)) {
+                            continue;
+                        }
+                        $kw = trim((string) ($row['keyword'] ?? ''));
+                        if ($kw === '') {
+                            continue;
+                        }
+                        $info = is_array($row['keyword_info'] ?? null) ? $row['keyword_info'] : [];
+                        $props = is_array($row['keyword_properties'] ?? null) ? $row['keyword_properties'] : [];
+                        $intent = is_array($row['search_intent_info'] ?? null) ? $row['search_intent_info'] : [];
+                        $metrics[$this->fold($kw)] = [
+                            'keyword' => $kw,
+                            'volume' => isset($info['search_volume']) && is_numeric($info['search_volume']) ? (int) $info['search_volume'] : null,
+                            'cpc' => isset($info['cpc']) && is_numeric($info['cpc']) ? round((float) $info['cpc'], 2) : null,
+                            'competition' => (string) ($info['competition_level'] ?? ''),
+                            'difficulty' => isset($props['keyword_difficulty']) && is_numeric($props['keyword_difficulty']) ? (int) $props['keyword_difficulty'] : null,
+                            'intent' => (string) ($intent['main_intent'] ?? ''),
+                        ];
+                    }
+                }
+            } catch (Throwable) {
+                // Fallback a Google Ads Search Volume si Labs no está habilitado.
+            }
+
+            if ($metrics === []) {
+                $loc = $locationCode > 0 ? $locationCode : 2152;
+                $live = $this->call('POST', '/keywords_data/google_ads/search_volume/live', [[
+                    'keywords' => $list,
+                    'location_code' => $loc,
+                    'language_code' => 'es',
+                ]], $projectId, 45);
+                $this->assertTop($live['data'], $live['http']);
+                $cost += $live['cost'];
+                $task = $this->firstTask($live['data']);
+                if ($this->taskOk($task)) {
+                    foreach (is_array($task['result'] ?? null) ? $task['result'] : [] as $row) {
+                        if (!is_array($row)) {
+                            continue;
+                        }
+                        $kw = trim((string) ($row['keyword'] ?? ''));
+                        if ($kw === '') {
+                            continue;
+                        }
+                        $metrics[$this->fold($kw)] = [
+                            'keyword' => $kw,
+                            'volume' => isset($row['search_volume']) && is_numeric($row['search_volume']) ? (int) $row['search_volume'] : null,
+                            'cpc' => isset($row['cpc']) && is_numeric($row['cpc']) ? round((float) $row['cpc'], 2) : null,
+                            'competition' => (string) ($row['competition'] ?? ''),
+                            'difficulty' => null,
+                            'intent' => '',
+                        ];
+                    }
+                }
+            }
+
+            $presented = ['metrics' => $metrics];
+            if ($metrics !== []) {
+                $this->writeCache($file, $cost, $presented);
+            }
+            return ['fromCache' => false, 'chargedUsd' => $cost, 'fetchedAt' => time()] + $presented;
+        });
+    }
+
+    /**
+     * Keywords de alto volumen en Chile donde el competidor directo #1 posiciona en Top 10.
+     * Cacheado 14 días. Ignora megadirectorios/redes sociales para comparar solo contra rivales reales.
+     *
+     * @return array<string, mixed>
+     */
+    public function competitorRankedKeywords(string $projectId, string $rivalDomain, bool $force = false): array
+    {
+        $projectId = $this->assertProject($projectId);
+        $rivalDomain = $this->hostOf($rivalDomain);
+        if ($rivalDomain === '' || self::isAggregatorHost($rivalDomain)) {
+            return ['fromCache' => true, 'chargedUsd' => 0.0, 'domain' => $rivalDomain, 'keywords' => []];
+        }
+        $file = $this->projectDir($projectId) . '/rival-kw-' . $this->hash($projectId, $rivalDomain) . '.json';
+        return $this->withLock($this->projectDir($projectId) . '/run.lock', function () use ($file, $force, $projectId, $rivalDomain): array {
+            if (!$force) {
+                $cached = $this->freshCache($file, 1209600);
+                if ($cached !== null) {
+                    return ['fromCache' => true, 'chargedUsd' => 0.0, 'fetchedAt' => (int) $cached['fetchedAt']] + $cached['result'];
+                }
+            }
+            $live = $this->call('POST', '/dataforseo_labs/google/ranked_keywords/live', [[
+                'target' => $rivalDomain,
+                'location_code' => 2152,
+                'language_code' => 'es',
+                'limit' => 16,
+                'item_types' => ['organic'],
+                'order_by' => ['keyword_data.keyword_info.search_volume,desc'],
+            ]], $projectId, 45);
+            $this->assertTop($live['data'], $live['http']);
+            $task = $this->firstTask($live['data']);
+            if (!$this->taskOk($task)) {
+                return ['fromCache' => false, 'chargedUsd' => $live['cost'], 'domain' => $rivalDomain, 'keywords' => []];
+            }
+            $items = is_array($task['result'][0]['items'] ?? null) ? $task['result'][0]['items'] : [];
+            $keywords = [];
+            foreach ($items as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $kd = is_array($row['keyword_data'] ?? null) ? $row['keyword_data'] : [];
+                $kw = trim((string) ($kd['keyword'] ?? ''));
+                if ($kw === '') {
+                    continue;
+                }
+                $serpEl = is_array($row['ranked_serp_element']['serp_item'] ?? null)
+                    ? $row['ranked_serp_element']['serp_item']
+                    : [];
+                $pos = (int) ($serpEl['rank_group'] ?? $serpEl['rank_absolute'] ?? 0);
+                if ($pos > 15) {
+                    continue;
+                }
+                $info = is_array($kd['keyword_info'] ?? null) ? $kd['keyword_info'] : [];
+                $props = is_array($kd['keyword_properties'] ?? null) ? $kd['keyword_properties'] : [];
+                $intent = is_array($kd['search_intent_info'] ?? null) ? $kd['search_intent_info'] : [];
+                $keywords[] = [
+                    'keyword' => ersClip($kw, 120),
+                    'rival_position' => $pos > 0 ? $pos : null,
+                    'rival_url' => ersClip((string) ($serpEl['url'] ?? ''), 300),
+                    'volume' => isset($info['search_volume']) && is_numeric($info['search_volume']) ? (int) $info['search_volume'] : null,
+                    'cpc' => isset($info['cpc']) && is_numeric($info['cpc']) ? round((float) $info['cpc'], 2) : null,
+                    'difficulty' => isset($props['keyword_difficulty']) && is_numeric($props['keyword_difficulty']) ? (int) $props['keyword_difficulty'] : null,
+                    'intent' => (string) ($intent['main_intent'] ?? ''),
+                ];
+                if (count($keywords) >= 12) {
+                    break;
+                }
+            }
+            $presented = ['domain' => $rivalDomain, 'keywords' => $keywords];
+            $this->writeCache($file, $live['cost'], $presented);
+            return ['fromCache' => false, 'chargedUsd' => $live['cost'], 'fetchedAt' => time()] + $presented;
+        });
+    }
+
+    public static function isAggregatorHost(string $host): bool
+    {
+        $host = strtolower(trim($host));
+        foreach ([
+            'wikipedia.org', 'facebook.com', 'instagram.com', 'linkedin.com', 'youtube.com',
+            'tiktok.com', 'twitter.com', 'x.com', 'mercadolibre.cl', 'mercadolibre.com',
+            'yapo.cl', 'falabella.com', 'sodimac.cl', 'paris.cl', 'ripley.cl',
+            'doctoralia.cl', 'chileatiende.gob.cl', 'gob.cl', 'sii.cl', 'bcn.cl',
+            'tripadvisor.', 'booking.com', 'airbnb.', 'pinterest.', 'reddit.com',
+        ] as $needle) {
+            if ($host === rtrim($needle, '.') || str_contains($host, $needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @param array<string, mixed> $result */
     public static function presentSerp(array $result, string $domain): array
     {
@@ -361,8 +571,12 @@ final class DataForSeoService
         $items = is_array($result['items'] ?? null) ? $result['items'] : [];
         $organic = [];
         $local = false;
-        $ai = ['present' => false, 'excerpt' => '', 'cited' => false];
+        $localPackItems = [];
+        $localOursRank = null;
+        $ai = ['present' => false, 'excerpt' => '', 'cited' => false, 'references' => []];
         $paa = [];
+        $paaDetails = [];
+        $relatedSearches = [];
 
         $itemTypes = is_array($result['item_types'] ?? null) ? $result['item_types'] : [];
         foreach ($itemTypes as $type) {
@@ -382,6 +596,37 @@ final class DataForSeoService
             $type = (string) ($item['type'] ?? '');
             if (in_array($type, ['local_pack', 'maps', 'local_services'], true)) {
                 $local = true;
+                foreach (is_array($item['items'] ?? null) ? $item['items'] : [] as $idx => $sub) {
+                    if (!is_array($sub) || count($localPackItems) >= 5) {
+                        continue;
+                    }
+                    $subTitle = trim((string) ($sub['title'] ?? ''));
+                    if ($subTitle === '') {
+                        continue;
+                    }
+                    $subHost = self::hostOfValue((string) ($sub['domain'] ?? ($sub['url'] ?? '')));
+                    $subRank = (int) ($sub['rank_group'] ?? ($idx + 1));
+                    $isOurs = $domain !== '' && $subHost !== '' && $subHost === $domain;
+                    if ($isOurs && $localOursRank === null) {
+                        $localOursRank = $subRank;
+                    }
+                    $ratingVal = isset($sub['rating']['value']) && is_numeric($sub['rating']['value'])
+                        ? round((float) $sub['rating']['value'], 1)
+                        : null;
+                    $votesCount = isset($sub['rating']['votes_count']) && is_numeric($sub['rating']['votes_count'])
+                        ? (int) $sub['rating']['votes_count']
+                        : null;
+                    $localPackItems[] = [
+                        'rank' => $subRank,
+                        'title' => ersClip($subTitle, 120),
+                        'domain' => $subHost,
+                        'url' => ersClip(trim((string) ($sub['url'] ?? '')), 300),
+                        'phone' => ersClip(trim((string) ($sub['phone'] ?? '')), 40),
+                        'rating' => $ratingVal,
+                        'reviews' => $votesCount,
+                        'ours' => $isOurs,
+                    ];
+                }
             }
             if ($type === 'ai_overview') {
                 $ai['present'] = true;
@@ -391,10 +636,31 @@ final class DataForSeoService
                 if ($ai['excerpt'] === '') {
                     $ai['excerpt'] = self::aiExcerpt($item);
                 }
+                foreach (self::aiReferences($item, $domain) as $ref) {
+                    if (!empty($ref['ours'])) {
+                        $ai['cited'] = true;
+                    }
+                    if (count($ai['references']) < 6) {
+                        $ai['references'][] = $ref;
+                    }
+                }
             }
             if ($type === 'people_also_ask') {
                 foreach (self::paaQuestions($item) as $question) {
                     $paa[] = $question;
+                }
+                foreach (self::paaExpanded($item) as $detail) {
+                    if (count($paaDetails) < 8) {
+                        $paaDetails[] = $detail;
+                    }
+                }
+            }
+            if ($type === 'related_searches') {
+                foreach (is_array($item['items'] ?? null) ? $item['items'] : [] as $rel) {
+                    $relText = trim(is_array($rel) ? (string) ($rel['title'] ?? $rel['query'] ?? '') : (string) $rel);
+                    if ($relText !== '' && !in_array($relText, $relatedSearches, true) && count($relatedSearches) < 10) {
+                        $relatedSearches[] = ersClip($relText, 120);
+                    }
                 }
             }
             if ($type !== 'organic') {
@@ -414,6 +680,21 @@ final class DataForSeoService
             if ($rank <= 0) {
                 continue;
             }
+            $orgRating = isset($item['rating']['value']) && is_numeric($item['rating']['value'])
+                ? round((float) $item['rating']['value'], 1)
+                : null;
+            $orgReviews = isset($item['rating']['votes_count']) && is_numeric($item['rating']['votes_count'])
+                ? (int) $item['rating']['votes_count']
+                : null;
+            $highlighted = [];
+            foreach (is_array($item['highlighted'] ?? null) ? $item['highlighted'] : [] as $hl) {
+                $hlStr = trim((string) $hl);
+                if ($hlStr !== '' && count($highlighted) < 6) {
+                    $highlighted[] = ersClip($hlStr, 60);
+                }
+            }
+            $sitelinks = is_array($item['links'] ?? null) ? count($item['links']) : 0;
+            $faqCount = is_array($item['faq']['items'] ?? null) ? count($item['faq']['items']) : 0;
             $organic[] = [
                 'rank' => $rank,
                 'rank_absolute' => (int) ($item['rank_absolute'] ?? $rank),
@@ -422,6 +703,11 @@ final class DataForSeoService
                 'description' => ersClip(trim(preg_replace('/\s+/', ' ', (string) ($item['description'] ?? '')) ?? ''), 320),
                 'domain' => $host,
                 'ours' => $host === $domain,
+                'rating' => $orgRating,
+                'reviews' => $orgReviews,
+                'highlighted' => $highlighted,
+                'sitelinks' => $sitelinks,
+                'faq_count' => $faqCount,
             ];
         }
 
@@ -440,11 +726,15 @@ final class DataForSeoService
                     'url' => $row['url'],
                     'title' => $row['title'],
                     'description' => $row['description'],
+                    'rating' => $row['rating'],
+                    'reviews' => $row['reviews'],
+                    'sitelinks' => $row['sitelinks'],
+                    'faq_count' => $row['faq_count'],
                 ];
             }
         }
         $position = null;
-        if ($our !== null && $our['rank'] >= 1 && $our['rank'] <= 10) {
+        if ($our !== null && $our['rank'] >= 1 && $our['rank'] <= 20) {
             $position = $our['rank'];
         }
         $paa = array_slice(array_values(array_unique($paa)), 0, 8);
@@ -452,12 +742,16 @@ final class DataForSeoService
         return [
             'position' => $position,
             'local_pack' => $local,
+            'local_pack_ours_rank' => $localOursRank,
+            'local_pack_items' => $localPackItems,
             'ai_overview' => $ai,
             'people_also_ask' => $paa,
+            'paa_details' => $paaDetails,
+            'related_searches' => $relatedSearches,
             'our' => $our,
             'leader' => $organic[0] ?? null,
             'competitors' => $rivals,
-            'organic_top' => array_slice($organic, 0, 10),
+            'organic_top' => array_slice($organic, 0, 15),
         ];
     }
 
@@ -619,6 +913,82 @@ final class DataForSeoService
             $text = implode(' ', $bits);
         }
         return self::cleanAiExcerpt($text, 400);
+    }
+
+    /**
+     * Extrae las fuentes reales citadas por Google AI Overview.
+     *
+     * @param array<string, mixed> $item
+     * @return array<int, array{domain: string, url: string, title: string, ours: bool}>
+     */
+    private static function aiReferences(array $item, string $domain): array
+    {
+        $refs = [];
+        $seen = [];
+        $collect = static function (mixed $list) use (&$refs, &$seen, $domain): void {
+            if (!is_array($list)) {
+                return;
+            }
+            foreach ($list as $ref) {
+                if (!is_array($ref) || count($refs) >= 8) {
+                    continue;
+                }
+                $url = trim((string) ($ref['url'] ?? ''));
+                $host = self::hostOfValue((string) ($ref['domain'] ?? $url));
+                if ($host === '' && $url === '') {
+                    continue;
+                }
+                $sig = strtolower($url !== '' ? $url : $host);
+                if (isset($seen[$sig])) {
+                    continue;
+                }
+                $seen[$sig] = true;
+                $refs[] = [
+                    'domain' => $host,
+                    'url' => ersClip($url, 320),
+                    'title' => ersClip(trim((string) ($ref['title'] ?? $ref['source'] ?? $host)), 140),
+                    'ours' => $domain !== '' && $host === $domain,
+                ];
+            }
+        };
+        $collect($item['references'] ?? null);
+        foreach (is_array($item['items'] ?? null) ? $item['items'] : [] as $sub) {
+            if (is_array($sub)) {
+                $collect($sub['references'] ?? null);
+            }
+        }
+        return $refs;
+    }
+
+    /**
+     * Extrae respuestas y dominio fuente de People Also Ask cuando vienen en el payload.
+     *
+     * @param array<string, mixed> $item
+     * @return array<int, array{question: string, answer: string, domain: string, url: string}>
+     */
+    private static function paaExpanded(array $item): array
+    {
+        $out = [];
+        foreach (is_array($item['items'] ?? null) ? $item['items'] : [] as $sub) {
+            if (!is_array($sub)) {
+                continue;
+            }
+            $q = trim((string) ($sub['title'] ?? $sub['question'] ?? ''));
+            if ($q === '') {
+                continue;
+            }
+            $exp = is_array($sub['expanded_element'][0] ?? null) ? $sub['expanded_element'][0] : [];
+            $ans = trim(preg_replace('/\s+/u', ' ', (string) ($exp['description'] ?? $exp['text'] ?? '')) ?? '');
+            $url = trim((string) ($exp['url'] ?? ''));
+            $dom = self::hostOfValue((string) ($exp['domain'] ?? $url));
+            $out[] = [
+                'question' => ersClip($q, 180),
+                'answer' => ersClip($ans, 240),
+                'domain' => $dom,
+                'url' => ersClip($url, 300),
+            ];
+        }
+        return $out;
     }
 
     /** @param array<string, mixed> $item @return array<int, string> */
@@ -938,7 +1308,12 @@ final class DataForSeoService
         if ($this->counting) {
             $this->runUsd = round($this->runUsd + $cost, 6);
             // El listado de Chile es referencia, no la consulta del diagnóstico.
-            if (str_contains($endpoint, '/serp/google/organic') || str_contains($endpoint, '/on_page/')) {
+            if (
+                str_contains($endpoint, '/serp/google/organic')
+                || str_contains($endpoint, '/on_page/')
+                || str_contains($endpoint, '/dataforseo_labs/')
+                || str_contains($endpoint, '/keywords_data/')
+            ) {
                 $this->runLive = true;
             }
         }
@@ -1148,11 +1523,11 @@ final class DataForSeoService
     }
 
     /** @return array<string, mixed>|null */
-    private function freshCache(string $file): ?array
+    private function freshCache(string $file, int $ttl = self::CACHE_TTL): ?array
     {
         $data = gscReadJson($file, []);
         $at = (int) ($data['fetchedAt'] ?? 0);
-        if ($at <= 0 || (time() - $at) >= self::CACHE_TTL || !is_array($data['result'] ?? null)) {
+        if ($at <= 0 || (time() - $at) >= $ttl || !is_array($data['result'] ?? null)) {
             return null;
         }
         return $data;

@@ -1528,6 +1528,7 @@ class AppController {
       "gscSeoKeyword", "gscLocationQuery", "gscLocationCode", "gscLocationName", "gscLocationList",
       "serpMonitorForm", "serpMonitorKeyword", "serpMonitorLocation", "serpMonitorLocationCode", "serpMonitorLocationList", "btnSerpMonitorSave", "serpMonitorPresets",
       "badgePlan", "badgeSerp", "badgeGeo", "badgeSprint", "btnPromptToggle", "cursorFiles",
+      "btnSinglePageToggle", "singlePageToggleLabel", "hudApiCount",
       "radiografiaToggle", "radiografiaLamp", "radiografiaLive",
       "seoEvidence", "serpBoard", "decantList", "findingFilters", "findingCatalog", "pageCards",
       "geoStatus", "repoStatus",
@@ -1845,6 +1846,7 @@ class AppController {
     this.dom.btnAuditBatch.addEventListener("click", () => this.runAuditBatch({ autoContinue: true }));
     this.dom.btnAuditGenerate.addEventListener("click", () => this.generateCursorAudit());
     this.dom.btnAuditCopy.addEventListener("click", () => this.copyCursorPrompt());
+    this.dom.btnSinglePageToggle?.addEventListener("click", () => this.toggleSinglePageMode());
     this.dom.btnAuditVerify?.addEventListener("click", () => this.verifyAppliedImprovements());
     this.dom.cursorAuditChanges?.addEventListener("change", (e) => this.handleCambioCheck(e));
     this.dom.cursorAuditChanges?.addEventListener("click", (e) => this.handleCambioClick(e));
@@ -4374,7 +4376,29 @@ class AppController {
     if (box) box.hidden = !this.promptOpen;
     if (btn) {
       btn.setAttribute("aria-expanded", this.promptOpen ? "true" : "false");
-      btn.textContent = this.promptOpen ? "Ocultar prompt" : "Ver prompt completo";
+      btn.textContent = this.promptOpen ? "Ocultar Info de Oro" : "Inspeccionar Info de Oro";
+    }
+  }
+
+  async toggleSinglePageMode() {
+    const host = this.seoHost;
+    if (!host || this.auditBusy) return;
+    const status = this.auditData.get(host);
+    const current = Boolean(status?.singlePage ?? status?.board?.host?.singlePage);
+    const next = !current;
+    if (this.dom.btnSinglePageToggle) this.dom.btnSinglePageToggle.disabled = true;
+    try {
+      await GscModule.saveConfig({ host, singlePage: next });
+      await this.refreshAuditStatus();
+      this.showToast(
+        next
+          ? "Modo One-Page activado · Info de Oro prohíbe landings extra"
+          : "Modo Multi-página activado · Info de Oro permite rutas internas"
+      );
+    } catch (err) {
+      this.showToast(err.message || "No se pudo actualizar el modo de arquitectura", 4000);
+    } finally {
+      if (this.dom.btnSinglePageToggle) this.dom.btnSinglePageToggle.disabled = false;
     }
   }
 
@@ -4542,57 +4566,72 @@ class AppController {
     }
 
     const canGenerate = Boolean(status?.canGenerate) && !this.auditBusy;
+    const isSinglePage = Boolean(status?.singlePage ?? status?.board?.host?.singlePage);
+    if (this.dom.btnSinglePageToggle) {
+      this.dom.btnSinglePageToggle.classList.toggle("is-active", isSinglePage);
+      this.dom.btnSinglePageToggle.setAttribute("aria-pressed", isSinglePage ? "true" : "false");
+    }
+    if (this.dom.singlePageToggleLabel) {
+      this.dom.singlePageToggleLabel.textContent = isSinglePage ? "One-Page · Solo Index (Activo)" : "One-Page · Solo Index";
+    }
     this.dom.btnAuditBatch.disabled = this.auditBusy || (status && !status.siteReady);
     this.dom.btnAuditBatch.textContent = this.auditBusy
-      ? "Trabajando…"
+      ? "Leyendo…"
       : dom.complete
         ? "Releer HTML"
         : done > 0
-          ? "Continuar lote"
-          : "Empezar lotes";
-    const closure = this.planClosure(this.seoHost);
-    this.dom.btnAuditGenerate.hidden = closure.closed;
+          ? "Completar HTML"
+          : "Leer HTML";
+    this.dom.btnAuditGenerate.hidden = false;
     this.dom.btnAuditGenerate.disabled = !canGenerate && !(audit.ready && audit.stale);
     this.dom.btnAuditGenerate.textContent = this.auditBusy
-      ? "Generando plan…"
-      : audit.ready && (audit.stale || closure.drop)
-        ? "Actualizar plan"
-        : audit.ready
-          ? "Rehacer plan"
-          : "Generar plan";
+      ? "Sintetizando…"
+      : audit.ready && !audit.stale
+        ? "Refrescar Veredicto IA"
+        : "Veredicto IA";
     if (this.dom.btnAuditNext) {
-      this.dom.btnAuditNext.hidden = !closure.closed;
-      this.dom.btnAuditNext.disabled = this.auditBusy;
+      this.dom.btnAuditNext.hidden = true;
     }
     if (this.dom.cursorAuditScore) {
-      this.dom.cursorAuditScore.hidden = !audit.ready;
-      if (closure.closed) {
-        this.dom.cursorAuditScore.textContent = "Sitio al 100% de este plan";
-      } else if (closure.checkable > 0) {
-        const reopen = closure.drop ? " · se reabre: cayeron los clics" : closure.stale ? " · se reabre: cambió el sitio" : "";
-        this.dom.cursorAuditScore.textContent = `${closure.verified} de ${closure.checkable} comprobadas · ${closure.pct}%${reopen}`;
-      } else {
-        this.dom.cursorAuditScore.textContent = "";
-        this.dom.cursorAuditScore.hidden = true;
-      }
+      this.dom.cursorAuditScore.hidden = true;
     }
 
     const insights = audit.insights;
+    const goldenPayload = String(insights?.goldenInfo || insights?.cursorPrompt || status?.goldenInfo || "").trim();
     const result = this.dom.cursorAuditResult;
-    if (!insights) {
+    if (!insights && !goldenPayload) {
       result.hidden = true;
-      this.dom.cursorAuditSummary.textContent = "";
+      this.dom.cursorAuditSummary.textContent = status?.siteReady
+        ? "Sincronizá el sitio o leé el HTML al menos una vez para ensamblar la Info de Oro verificada."
+        : "Sincronizá Search Console para ensamblar la telemetría de este dominio.";
       this.dom.cursorAuditChanges.innerHTML = "";
       this.dom.cursorAuditPrompt.value = "";
       this.paintCursorFiles(null);
       this.renderEvidence();
       if (this.dom.btnAuditVerify) this.dom.btnAuditVerify.hidden = true;
-      if (this.dom.btnAuditNext) this.dom.btnAuditNext.hidden = true;
-      if (this.dom.cursorAuditScore) this.dom.cursorAuditScore.hidden = true;
       return;
     }
 
     result.hidden = false;
+    this.dom.cursorAuditPrompt.value = goldenPayload;
+    this.syncPromptBox();
+    this.dom.btnAuditCopy.disabled = !goldenPayload;
+
+    if (!insights) {
+      const flags = this.sourceFlags(host);
+      const activeApis = ["gsc", "ga4", "serp", "maps", "psi", "gemini"].filter((k) => flags[k]?.on).length;
+      const serpFirst = status?.board?.serp?.[0];
+      const serpBit = serpFirst
+        ? `SERP «${serpFirst.keyword}» (${serpFirst.locationLabel || "Chile"}): ${serpFirst.position ? `#${serpFirst.position}` : ">20"}`
+        : "SERP DataForSEO pendiente de medir";
+      const archBit = isSinglePage ? "Arquitectura: One-Page estricta (solo index.html)." : "Arquitectura: Multi-página.";
+      this.dom.cursorAuditSummary.textContent = `Info de Oro ensamblada en vivo con ${activeApis}/6 nodos conectados · ${serpBit}.\n${archBit} Lista para copiar y pegar directamente en Antigravity.`;
+      this.dom.cursorAuditChanges.innerHTML = "";
+      this.paintCursorFiles(null);
+      this.renderEvidence();
+      this.paintSourceBar();
+      return;
+    }
     const narrative = audit.narrative || "";
     let summaryText = insights.diagnostico_ejecutivo || insights.resumenSimple || "";
     if (narrative === "fallback") {
@@ -4609,9 +4648,9 @@ class AppController {
     const kwReading = (insights.lectura_keywords || []).slice(0, 6).map((k) => `· ${k.tipo}: “${k.query}” — ${k.lectura}`);
     if (kwReading.length) summaryText += `${summaryText ? "\n\n" : ""}Keywords\n${kwReading.join("\n")}`;
     this.dom.cursorAuditSummary.textContent = summaryText;
-    this.dom.cursorAuditPrompt.value = insights.cursorPrompt || "";
+    this.dom.cursorAuditPrompt.value = goldenPayload;
     this.syncPromptBox();
-    this.dom.btnAuditCopy.disabled = !insights.cursorPrompt;
+    this.dom.btnAuditCopy.disabled = !goldenPayload;
     // Cuenta desde store y desde los checks visibles: el botón no puede quedar “muerto”.
     const appliedFromStore = (status?.applied || audit.applied || []).filter(
       (x) => x.status === "applied" || x.status === "verified"
@@ -5390,22 +5429,25 @@ class AppController {
   }
 
   async copyCursorPrompt() {
-    const text = this.dom.cursorAuditPrompt.value;
+    const status = this.seoHost ? this.auditData.get(this.seoHost) : null;
+    const text = this.dom.cursorAuditPrompt.value || status?.goldenInfo || "";
     if (!text) {
-      this.showToast("Todavía no hay prompt");
+      this.showToast("Todavía no hay Info de Oro ensamblada");
       return;
     }
     try {
       await navigator.clipboard.writeText(text);
     } catch {
+      this.dom.cursorAuditPrompt.hidden = false;
       this.dom.cursorAuditPrompt.select();
       document.execCommand("copy");
+      this.syncPromptBox();
     }
     const btn = this.dom.btnAuditCopy;
     const previous = btn?.textContent || "";
-    if (btn) btn.textContent = "Copiado";
-    this.showToast("Prompt de crecimiento copiado · pegalo en Cursor Agent");
-    if (btn) setTimeout(() => { btn.textContent = previous || "Copiar prompt para Cursor"; }, 1600);
+    if (btn) btn.textContent = "✓ Info de Oro copiada";
+    this.showToast("Info de Oro copiada · Pegala en Antigravity");
+    if (btn) setTimeout(() => { btn.textContent = previous || "Copiar Info de Oro para Antigravity"; }, 1800);
   }
 
   async taskFromKeywordAction(index) {
@@ -5479,6 +5521,12 @@ class AppController {
         });
     }
     const flags = this.sourceFlags(host);
+    const coreKeys = ["gsc", "ga4", "serp", "maps", "psi", "gemini"];
+    const activeCount = coreKeys.filter((k) => Boolean(flags[k]?.on)).length;
+    if (this.dom.hudApiCount) {
+      this.dom.hudApiCount.textContent = `${activeCount}/${coreKeys.length} ACTIVAS`;
+      this.dom.hudApiCount.dataset.full = activeCount >= 5 ? "true" : "false";
+    }
     bar.querySelectorAll("[data-source]").forEach((chip) => {
       const flag = flags[chip.dataset.source];
       if (!flag) return;
@@ -5491,37 +5539,61 @@ class AppController {
   }
 
   sourceFlags(host) {
+    const seo = host ? SeoStore.get(host) : null;
     const status = host ? this.auditData.get(host) : null;
     const coverage = status?.coverage || status?.audit?.coverage?.sources || {};
     const freshness = status?.freshness || {};
+    const board = status?.board || {};
     const gbpPack = this.gbpData.get(host);
     const gbp = gbpPack?.gbp || gbpPack?.raw || gbpPack;
     const gaState = freshness.ga4?.state || "";
     const psiState = freshness.psi?.state || "";
-    const serp = status?.board?.serp;
+    const serp = board.serp;
     const gaOn = Boolean(coverage.ga4) || (gaState && gaState !== "missing");
     const mapsOn = Boolean(gbp?.linked || gbp?.ok || gbp?.placeId || coverage.gbp);
     const psiOn = Boolean(coverage.psi) || (psiState && psiState !== "missing");
     const serpOn = Array.isArray(serp) && serp.length > 0;
     const serpConfigured = status?.serpConfigured;
     const serpError = status?.serpError || "";
+
+    const gscLabel = seo?.totals
+      ? `${GscModule.fmt(seo.totals.clicks || 0)} clics · Pos ${GscModule.pos(seo.totals.position || 0)}`
+      : "Conectado";
+    const gaSessions = board.ga?.sessions;
+    const gaLabel = gaOn
+      ? (gaSessions != null
+        ? `${GscModule.fmt(gaSessions)} ses · ${coverage.keyEvents ? `${GscModule.fmt(board.ga?.contacts || board.ga?.keyEvents || 0)} conv` : "Sin eventos"}`
+        : "Conectado")
+      : "Vincular →";
+    const firstSerp = serpOn ? serp[0] : null;
     const serpFlag = serpOn
-      ? { on: true, state: "Conectado", tone: "on" }
+      ? {
+          on: true,
+          state: `${(firstSerp?.locationLabel || "Chile").split(",")[0]} · ${firstSerp?.position ? `#${firstSerp.position}` : ">20"}`,
+          tone: "on",
+        }
       : serpError
-        ? { on: false, state: "Error", tone: "warn" }
+        ? { on: false, state: "Error API", tone: "warn" }
         : serpConfigured === false
           ? { on: false, state: "Sin clave", tone: "off" }
           : serpConfigured === true
             ? { on: false, state: "Listo · Sincronizar", tone: "pending" }
             : { on: false, state: "Pendiente", tone: "pending" };
+    const mapsLabel = mapsOn
+      ? (gbp?.rating != null ? `${gbp.rating}★ · ${GscModule.fmt(gbp.userRatingCount || 0)} res.` : "Vinculado")
+      : "Vincular →";
+    const homePage = (board.pages || []).find((p) => p.path === "/") || board.pages?.[0];
+    const psiLabel = psiOn
+      ? (homePage?.psiScore != null ? `Móvil ${homePage.psiScore}/100` : "Medido")
+      : "Sin medir";
     const geminiOn = status?.geminiConfigured ?? (this.toolFlags?.gemini ?? this.geminiConfigured !== false);
     return {
-      gsc: { on: true, state: "Conectado", tone: "on" },
-      ga4: { on: gaOn, state: gaOn ? "Conectado" : "Sin datos", tone: gaOn ? "on" : "off" },
-      maps: { on: mapsOn, state: mapsOn ? "Conectado" : "Sin datos", tone: mapsOn ? "on" : "off" },
+      gsc: { on: true, state: gscLabel, tone: "on" },
+      ga4: { on: gaOn, state: gaLabel, tone: gaOn ? (coverage.keyEvents ? "on" : "warn") : "off" },
+      maps: { on: mapsOn, state: mapsLabel, tone: mapsOn ? "on" : "off" },
       serp: serpFlag,
-      psi: { on: psiOn, state: psiOn ? "Conectado" : "Sin datos", tone: psiOn ? "on" : "off" },
-      gemini: { on: Boolean(geminiOn), state: geminiOn ? "Conectado" : "Sin clave", tone: geminiOn ? "on" : "off" },
+      psi: { on: psiOn, state: psiLabel, tone: psiOn ? "on" : "off" },
+      gemini: { on: Boolean(geminiOn), state: geminiOn ? "Carbon · Activo" : "Sin clave", tone: geminiOn ? "on" : "off" },
       pdf: this.toolFlags
         ? { on: Boolean(this.toolFlags.pdf), state: this.toolFlags.pdf ? "Conectado" : "Sin datos", tone: this.toolFlags.pdf ? "on" : "off" }
         : { on: false, state: "Pendiente", tone: "pending" },
@@ -5742,10 +5814,9 @@ class AppController {
       btn.textContent = "Vincular Analytics";
       btn.addEventListener("click", () => {
         this.closeApiInspector({ restoreFocus: false });
-        this.switchSeoTab("config");
-        if (this.dom.seoDiagDrawer) this.dom.seoDiagDrawer.open = true;
-        document.getElementById("gscGa4Property")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        this.dom.gscGa4Property?.focus();
+        if (this.dom.seoDeepDive) this.dom.seoDeepDive.open = true;
+        document.getElementById("gaPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        this.dom.gaQuickSelect?.focus();
       });
       body.appendChild(btn);
       return;
@@ -5839,71 +5910,128 @@ class AppController {
     const aio = pack.aiOverview || {};
     const locStr = pack.locationName || pack.locationLabel || "";
     const kwLabel = locStr ? `${pack.keyword || "—"} (${locStr})` : (pack.keyword || "—");
+    const lpRank = pack.localPackOursRank != null ? `Sí (#${pack.localPackOursRank})` : (pack.localPack ? "Presente · No salimos" : "No");
     this.#inspectFacts(body, [
       ["Keyword monitoreada", kwLabel],
-      ["Posición orgánica", pack.position ? `#${pack.position}` : ">10 (fuera del top 10)"],
-      ["Local Pack (Maps)", pack.localPack ? "Presente" : "No"],
+      ["Posición orgánica", pack.position ? `#${pack.position}` : ">20 (fuera del top 20)"],
+      ["Local Pack (Maps)", lpRank],
       ["AI Overview", !aio.present ? "No" : aio.cited ? "Sí · cita el sitio" : "Sí · sin citar"],
     ]);
     const cleanExcerpt = AppController.cleanAiExcerpt(aio.excerpt || "", 320);
     if (aio.present && cleanExcerpt) {
       this.#inspectNote(body, `Extracto AI Overview: ${cleanExcerpt}`);
     }
+    const aiRefs = Array.isArray(aio.references) ? aio.references : [];
+    if (aiRefs.length) {
+      this.#inspectSectionTitle(body, "Fuentes citadas por Google AI Overview");
+      this.#inspectTable(body, ["Dominio", "Título / Fuente"], aiRefs.slice(0, 5).map((r) => [
+        r.domain || "—",
+        r.title || r.url || "—",
+      ]));
+    }
+    const lpItems = Array.isArray(pack.localPackItems) ? pack.localPackItems : [];
+    if (lpItems.length) {
+      this.#inspectSectionTitle(body, "Competidores en Google Maps (Local Pack)");
+      this.#inspectTable(body, ["#", "Negocio", "Rating", "Dominio"], lpItems.slice(0, 4).map((lp) => [
+        lp.rank ? `#${lp.rank}` : "—",
+        lp.title || "—",
+        lp.rating != null ? `${lp.rating}★ (${lp.reviews || 0})` : "—",
+        lp.domain || "—",
+      ]));
+    }
     const rows = Array.isArray(pack.rows) ? pack.rows : [];
-    const oursRow = rows.find((r) => r?.role === "ours");
-    if (oursRow && (oursRow.h1 || oursRow.words != null)) {
-      const bits = [];
-      if (oursRow.h1) bits.push(`H1 propio: ${oursRow.h1}`);
-      if (oursRow.words != null) bits.push(`Palabras en sitio: ${GscModule.fmt(oursRow.words)}`);
-      if (bits.length) this.#inspectNote(body, bits.join(" · "));
+    if (rows.length) {
+      this.#inspectSectionTitle(body, "Radiografía On-Page: Top 5 orgánico vs tu sitio");
+      const wrap = document.createElement("div");
+      wrap.className = "api-inspector__table-wrap";
+      const table = document.createElement("table");
+      table.className = "api-inspector__table";
+      table.innerHTML = "<thead><tr><th>Pos.</th><th>Dominio</th><th>Palabras / Score</th><th>Title / H1</th></tr></thead>";
+      const tbody = document.createElement("tbody");
+      rows.forEach((row, idx) => {
+        const tr = document.createElement("tr");
+        const isOurs = row.role === "ours";
+        if (isOurs) tr.className = "is-ours";
+        const posTd = document.createElement("td");
+        posTd.textContent = row.rankLabel || (row.rank != null ? `#${row.rank}` : (isOurs ? ">20" : "—"));
+        const domTd = document.createElement("td");
+        const domLabel = isOurs ? host : (row.domain || `Competidor #${row.rank ?? idx + 1}`);
+        if (row.url) {
+          const a = document.createElement("a");
+          a.href = row.url;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.className = "serp-domain-link";
+          a.textContent = domLabel;
+          domTd.appendChild(a);
+        } else {
+          domTd.textContent = domLabel;
+        }
+        if (isOurs) {
+          const tag = document.createElement("span");
+          tag.className = "seo-tag is-good";
+          tag.textContent = "Tú";
+          domTd.append(" ", tag);
+        }
+        const metricsTd = document.createElement("td");
+        const mBits = [];
+        if (row.words != null) mBits.push(`${GscModule.fmt(row.words)} pal.`);
+        if (row.onpageScore != null) mBits.push(`Score ${row.onpageScore}`);
+        if (Array.isArray(row.schema) && row.schema.length) mBits.push(row.schema.slice(0, 2).join(", "));
+        metricsTd.textContent = mBits.join(" · ") || "—";
+
+        const titleTd = document.createElement("td");
+        titleTd.className = "serp-snippet";
+        const h1Bit = row.h1 ? ` · H1: ${AppController.clipSnippet(row.h1, 70)}` : "";
+        titleTd.textContent = `${AppController.clipSnippet(row.title || "—", 80)}${h1Bit}`;
+        tr.append(posTd, domTd, metricsTd, titleTd);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      body.appendChild(wrap);
     }
-    if (!rows.length) {
-      this.#inspectNote(body, "Hay keyword medida, sin tabla de competidores en este corte.");
-      return;
+    const kwMetrics = Array.isArray(status?.board?.keywordMetrics) ? status.board.keywordMetrics : [];
+    if (kwMetrics.length) {
+      this.#inspectSectionTitle(body, "Volumen mensual y CPC en Chile (DataForSEO)");
+      this.#inspectTable(
+        body,
+        ["Keyword", "Vol/mes", "CPC", "KD / Intención"],
+        kwMetrics.slice(0, 8).map((m) => [
+          m.keyword || "—",
+          m.volume != null ? GscModule.fmt(m.volume) : "—",
+          m.cpc != null ? `US$${m.cpc}` : "—",
+          [m.difficulty != null ? `KD ${m.difficulty}` : "", m.intent || ""].filter(Boolean).join(" · ") || "—",
+        ])
+      );
     }
-    this.#inspectSectionTitle(body, "Top 5 orgánico vs tu sitio");
-    const wrap = document.createElement("div");
-    wrap.className = "api-inspector__table-wrap";
-    const table = document.createElement("table");
-    table.className = "api-inspector__table";
-    table.innerHTML = "<thead><tr><th>Pos.</th><th>Dominio</th><th>Title</th><th>Descripción (Snippet)</th></tr></thead>";
-    const tbody = document.createElement("tbody");
-    rows.forEach((row, idx) => {
-      const tr = document.createElement("tr");
-      const isOurs = row.role === "ours";
-      if (isOurs) tr.className = "is-ours";
-      const posTd = document.createElement("td");
-      posTd.textContent = row.rankLabel || (row.rank != null ? `#${row.rank}` : (isOurs ? ">10" : "—"));
-      const domTd = document.createElement("td");
-      const domLabel = isOurs ? host : (row.domain || `Competidor #${row.rank ?? idx + 1}`);
-      if (row.url) {
-        const a = document.createElement("a");
-        a.href = row.url;
-        a.target = "_blank";
-        a.rel = "noopener";
-        a.className = "serp-domain-link";
-        a.textContent = domLabel;
-        domTd.appendChild(a);
-      } else {
-        domTd.textContent = domLabel;
-      }
-      if (isOurs) {
-        const tag = document.createElement("span");
-        tag.className = "seo-tag is-good";
-        tag.textContent = "Tú";
-        domTd.append(" ", tag);
-      }
-      const titleTd = document.createElement("td");
-      titleTd.textContent = row.title || "—";
-      const snipTd = document.createElement("td");
-      snipTd.className = "serp-snippet";
-      snipTd.textContent = AppController.clipSnippet(row.description || "", 120) || "—";
-      tr.append(posTd, domTd, titleTd, snipTd);
-      tbody.appendChild(tr);
+    const gap = status?.board?.competitorGap;
+    if (gap?.domain && Array.isArray(gap.keywords) && gap.keywords.length) {
+      this.#inspectSectionTitle(body, `Brecha de Keywords del Rival #1 (${gap.domain})`);
+      this.#inspectTable(
+        body,
+        ["Keyword", "Pos. Rival", "Vol/mes", "CPC"],
+        gap.keywords.slice(0, 8).map((g) => [
+          g.keyword || "—",
+          g.rival_position ? `#${g.rival_position}` : "—",
+          g.volume != null ? GscModule.fmt(g.volume) : "—",
+          g.cpc != null ? `US$${g.cpc}` : "—",
+        ])
+      );
+    }
+    const cfgBtn = document.createElement("button");
+    cfgBtn.type = "button";
+    cfgBtn.className = "btn btn--ghost btn--sm";
+    cfgBtn.style.marginTop = "12px";
+    cfgBtn.textContent = "Cambiar keyword o ciudad SERP";
+    cfgBtn.addEventListener("click", () => {
+      this.closeApiInspector({ restoreFocus: false });
+      if (this.dom.seoDeepDive) this.dom.seoDeepDive.open = true;
+      this.switchSeoTab("serp");
+      document.getElementById("serpMonitorForm")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      this.dom.serpMonitorKeyword?.focus();
     });
-    table.appendChild(tbody);
-    wrap.appendChild(table);
-    body.appendChild(wrap);
+    body.appendChild(cfgBtn);
   }
 
   #inspectMaps(body, host) {
@@ -5924,6 +6052,7 @@ class AppController {
       btn.textContent = "Vincular ficha";
       btn.addEventListener("click", () => {
         this.closeApiInspector({ restoreFocus: false });
+        if (this.dom.seoDeepDive) this.dom.seoDeepDive.open = true;
         document.getElementById("gbpPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
         this.dom.gbpSearchInput?.focus();
       });
@@ -6053,6 +6182,8 @@ class AppController {
 
   /** Salud 1–5★ de un host: radar del servidor si lo tiene, si no el espejo local con lo ya cargado. */
   seoHealthFor(host) {
+    const fromAudit = this.auditData.get(host)?.health;
+    if (fromAudit && fromAudit.stars > 0) return fromAudit;
     const fromRadar = (this.seoRadar || []).find((s) => s.host === host)?.health;
     const data = SeoStore.get(host);
     if (fromRadar && fromRadar.stars > 0 && (!data || !data.totals)) return fromRadar;
@@ -6231,12 +6362,12 @@ class AppController {
     const health = this.seoHealthFor(entry.host);
     const verdict = this.auditData.get(entry.host)?.audit?.insights?.veredicto;
     const advice = {
-      5: "Está funcionando. No toques la estructura que ya posiciona; solo corré el Prompt de Oro si cambió algo.",
-      4: "Base sólida. Un pulido puntual alcanza; el Prompt de Oro te dice cuál.",
-      3: "Hay demanda sin capturar. Corré el Prompt de Oro con foco.",
-      2: "Hay caída o deuda técnica. Corré el Prompt de Oro y aplicá en orden.",
-      1: "Hay algo roto. Corregilo primero, después optimizá.",
-      0: "Sincronizá el sitio para calificarlo.",
+      5: "Rendimiento óptimo. No toques títulos ni H1 que ya posicionan; copiá la Info de Oro solo si vas a evolucionar conversión.",
+      4: "Base sólida con margen puntual. Copiá la Info de Oro para que Antigravity aplique micro-ajustes quirúrgicos.",
+      3: "Oportunidad abierta en SERP/conversión. Copiá la Info de Oro y pedile lineamientos a Antigravity.",
+      2: "Atención prioritaria: caída o brecha detectada. Copiá la Info de Oro y ejecutá con Antigravity.",
+      1: "Intervención urgente en producción. Revisá nodos API y pasale la Info de Oro a Antigravity.",
+      0: "Sincronizá la telemetría del sitio para calificarlo.",
     }[health.stars];
     hero.hidden = false;
     hero.dataset.stars = String(health.stars);
