@@ -378,7 +378,7 @@ a.module-nav__btn {
   padding: 3px 8px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
-  color: var(--accent-primary);
+  color: var(--accent-primary-hover);
   font-style: normal;
   font-size: 11px;
   font-weight: 600;
